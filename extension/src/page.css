@@ -16,7 +16,8 @@ html.philo-vi-only .philo-src { display: none !important; }
 html.philo-vi-only .philo-src.philo-keep { display: inline !important; }
 .philo-vi-fail { border-left-color: #c0392b; }
 .philo-retry {
-  font: inherit; font-size: .9em; color: #c0392b; background: transparent;
+  all: initial; display: inline-block; box-sizing: border-box;
+  font: inherit; font-size: .9em; line-height: 1.5; color: #c0392b; background: transparent;
   border: 1px dashed #c0392b; border-radius: 6px; padding: 2px 8px; cursor: pointer;
 }
 html.philo-vi-only .philo-vi-block { border-left: none; padding-left: 0; opacity: 1; font-size: 1em; }

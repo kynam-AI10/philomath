@@ -299,7 +299,7 @@ test('0.2.4: model mặc định 3.7 Flash, lite là lựa chọn tiết kiệm;
 
 test('0.2.4: prompt phụ đề dặn bỏ câu nói dở, cụm đệm, "you" chung dịch là "bạn"', () => {
   const sys = C.translateMessages({ title: 't', batch: [{ id: 1, src: 'x' }] })[0].content;
-  assert.match(sys, /câu nói dở/);
+  assert.match(sys, /câu bỏ dở/);
   assert.match(sys, /bạn biết đấy/);
   assert.match(sys, /không trộn "anh" với "bạn"/);
 });
@@ -330,4 +330,24 @@ test('0.2.4: toSrt chia câu dài thành nhiều khối liền mạch', () => {
   assert.match(blocks[0], /^1\n00:00:10,000 --> 00:00:1\d,\d{3}\n/);
   assert.match(blocks[1], /^2\n00:00:1\d,\d{3} --> 00:00:18,000\n/);
   assert.equal(blocks[0].split('\n')[1].split(' --> ')[1], blocks[1].split('\n')[1].split(' --> ')[0]);
+});
+
+test('0.2.4 (soát): splitCue không tạo phần dưới 1,2 giây, dur lạ thì giữ nguyên, câu Anh không chia khớp thì giữ nguyên', () => {
+  const lop = 'a'.repeat(80) + '. ' + 'b'.repeat(40);
+  assert.equal(C.splitCue(lop, 'x y z w', { dur: 2.4 }).length, 1);
+  for (const dur of [NaN, 0, -3]) assert.equal(C.splitCue(lop + ' ' + lop, 'a b. c d', { dur }).length, 1);
+  const vi = 'Câu thứ nhất khá dài để kiểm tra việc chia phụ đề cho dễ đọc trên màn hình nhỏ của người xem, nhất là khi người nói nói nhanh. Câu thứ hai cũng dài tương tự, có thêm vài chữ nữa cho đủ.';
+  const one = C.splitCue(vi, 'Yes.', { dur: 8 });
+  assert.equal(one.length, 1);
+  assert.equal(one[0].src, 'Yes.');
+  for (const dur of [3, 4, 6, 8, 12]) {
+    const ps = C.splitCue(vi, 'First long sentence here, quite long indeed. Second one is also long, with a few more words.', { dur });
+    for (const p of ps) assert.ok((p.to - p.from) * dur >= 1.2 - 1e-9, `dur ${dur}`);
+  }
+});
+
+test('0.2.4 (soát): prompt giữ phủ định, mức độ, tự sửa; không lược mẩu bị cắt giữa câu', () => {
+  const sys = C.translateMessages({ title: 't', batch: [{ id: 1, src: 'x' }] })[0].content;
+  assert.match(sys, /giữ phủ định/);
+  assert.match(sys, /Không trả bản dịch rỗng/);
 });

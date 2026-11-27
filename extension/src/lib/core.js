@@ -258,20 +258,26 @@
   }
   /** Câu Việt dài hơn maxChars (khoảng 2 dòng phụ đề) chia làm 2–3 phần, mỗi phần hiện ít nhất 1,2 giây.
    *  Trả [{vi, src, from, to}], from/to là tỉ lệ thời lượng câu (0–1). Câu tiếng Anh chia theo cùng tỉ lệ. */
+  const MIN_PART_SEC = 1.2;
   function splitCue(vi, src, { maxChars = 110, dur = Infinity } = {}) {
     vi = String(vi || ''); src = String(src || '');
     const one = [{ vi, src, from: 0, to: 1 }];
-    const n = Math.min(3, Math.ceil(vi.length / maxChars), Math.floor(dur / 1.2));
-    if (n < 2) return one;
-    const viParts = cutText(vi, Array.from({ length: n - 1 }, (_, k) => (k + 1) / n));
-    if (viParts.length < 2) return one;
-    const total = viParts.reduce((a, p) => a + p.length, 0);
-    let acc = 0;
-    const bounds = viParts.map((p) => { const from = acc / total; acc += p.length; return [from, acc / total]; });
-    bounds[bounds.length - 1][1] = 1;
-    const srcParts = cutText(src, bounds.slice(0, -1).map((b) => b[1]));
-    const sameCount = srcParts.length === viParts.length;
-    return viParts.map((v, k) => ({ vi: v, src: sameCount ? srcParts[k] : src, from: bounds[k][0], to: bounds[k][1] }));
+    if (!(dur > 0)) return one;
+    // Thử chia nhiều phần nhất có thể (tối đa 3); phần nào hiện chưa tới 1,2 giây thì chia ít phần hơn
+    for (let n = Math.min(3, Math.ceil(vi.length / maxChars), Math.floor(dur / MIN_PART_SEC)); n >= 2; n--) {
+      const viParts = cutText(vi, Array.from({ length: n - 1 }, (_, k) => (k + 1) / n));
+      if (viParts.length < 2) continue;
+      const total = viParts.reduce((a, p) => a + p.length, 0);
+      let acc = 0;
+      const bounds = viParts.map((p) => { const from = acc / total; acc += p.length; return [from, acc / total]; });
+      bounds[bounds.length - 1][1] = 1;
+      if (bounds.some(([a, b]) => (b - a) * dur < MIN_PART_SEC)) continue;
+      // Câu tiếng Anh không chia được cùng số phần: giữ nguyên cả câu (không lặp câu Anh ở nhiều phần)
+      const srcParts = cutText(src, bounds.slice(0, -1).map((b) => b[1]));
+      if (srcParts.length !== viParts.length) return one;
+      return viParts.map((v, k) => ({ vi: v, src: srcParts[k], from: bounds[k][0], to: bounds[k][1] }));
+    }
+    return one;
   }
 
   function round2(x) { return Math.round(x * 100) / 100; }
@@ -403,8 +409,8 @@
       'Một câu dài có thể bị chia thành nhiều mẩu liên tiếp: mỗi mẩu chỉ dịch đúng phần nghĩa của chính nó, không dồn ý của mẩu sau vào mẩu trước, không lặp lại phần đã dịch ở mẩu bên cạnh; đọc nối các mẩu phải thành câu trôi chảy và đúng nghĩa gốc (giữ đủ các từ chỉ mức độ như "one of" = "một trong những").',
       'Từ tiếng Anh thông dụng (product, cloud, founder, deploy, niche, software…) phải dịch sang tiếng Việt dễ hiểu; chỉ giữ nguyên tên riêng và các thuật ngữ trong danh sách giữ nguyên.',
       'Phần trong ngoặc đơn giữa câu là lời xen ngắn của người khác: dịch và giữ trong ngoặc, đúng vị trí.',
-      'Xưng hô cố định suốt video: người nói xưng "tôi"; gọi người đối diện là "anh" (hoặc "chị" nếu rõ là nữ), gọi khán giả là "bạn". Không dùng "em", không đổi cách xưng hô giữa các câu. "You" nói chung (không chỉ riêng ai, như "you will want…", "you have to…") dịch là "bạn" hoặc lược đi, không dùng "anh"; trong một câu không trộn "anh" với "bạn".',
-      'Lời nói tự nhiên có câu nói dở, lặp từ, tự sửa giữa chừng (vd. "You will want… I think the answer is…", "And you… So, you said…", "I, I, I think") và cụm đệm (you know, I mean, like, kind of, sort of, basically khi chỉ để đệm): bỏ phần nói dở và cụm đệm, chỉ dịch câu người nói thật sự muốn nói. Không dịch "you know" thành "bạn biết đấy", không viết "Và anh... Vậy,".',
+      'Xưng hô cố định suốt video: người nói xưng "tôi"; gọi người đối diện là "anh" (hoặc "chị" nếu rõ là nữ), gọi khán giả là "bạn". Không dùng "em", không đổi cách xưng hô giữa các câu. "You" nói chung (không chỉ riêng ai, như "you will want…", "you have to…") dịch là "bạn" hoặc lược đi, không dùng "anh"; khi cùng chỉ một người thì trong một câu không trộn "anh" với "bạn".',
+      'Lời nói tự nhiên có tiếng ngập ngừng, lặp từ, câu bỏ dở rồi nói lại (vd. "You will want… I think the answer is…", "And you… So, you said…", "I, I, I think") và cụm đệm (you know, I mean, like khi chỉ để đệm): chỉ lược những phần này khi bỏ đi vẫn giữ nguyên nghĩa. Luôn giữ phủ định, điều kiện, mức độ ("kind of expensive" = "hơi đắt") và nội dung người nói tự sửa ("I mean revenue, not profit" = "ý tôi là doanh thu, không phải lợi nhuận"). Mẩu bị phụ đề cắt giữa câu không phải câu bỏ dở: vẫn dịch đủ phần nghĩa của nó. Không thêm ý người nói không nói. Không dịch "you know" đệm thành "bạn biết đấy", không viết kiểu "Và anh... Vậy,". Không trả bản dịch rỗng.',
       'Viết hoa chữ đầu mẩu nào bắt đầu một câu mới, thêm dấu câu hợp lý. Bỏ các ký hiệu như ">>", "[Music]" và từ đệm vô nghĩa (um, uh, mhm, mmm).',
       VI_ONLY,
       'Dịch từng câu theo id, không gộp, không bỏ câu, không thêm giải thích.',

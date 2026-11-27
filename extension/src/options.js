@@ -30,7 +30,7 @@ function fillModels(p, selected) {
   else { sel.value = C.PROVIDERS[p].defaultModel; $('customModel').value = selected && selected !== C.PROVIDERS[p].defaultModel ? selected : ''; }
   $('modelNote').textContent = p === 'gemini'
     ? 'Model của Google, dùng key Gemini của bạn. Philomath không tính được phí cho Gemini.'
-    : 'Model mặc định dịch tự nhiên nhất; model tiết kiệm rẻ hơn khoảng 4 lần. Model chọn bị lỗi thì Philomath tự dùng model mặc định để vẫn dịch được, và báo ở đây.';
+    : 'Model mặc định dịch tự nhiên nhất; model tiết kiệm rẻ hơn khoảng 4 lần. Model chọn bị lỗi thì Philomath tự dùng model dự phòng (Gemini 3.5 Flash Lite; nếu đang dùng chính model đó thì Gemini 3.7 Flash) để vẫn dịch được, và báo ở đây.';
 }
 
 function showProvider(p) {
@@ -116,7 +116,7 @@ async function save() {
   const known = [...C.modelsFor(p).map((x) => x.id), ...extra[p]];
   if (!known.includes(m)) {
     $('modelNote').textContent = extra[p].length
-      ? `Không thấy model "${m}" trong danh sách của ${C.PROVIDERS[p].name}. Nếu gõ sai tên, Philomath sẽ dùng model mặc định ${C.PROVIDERS[p].defaultModel}.`
+      ? `Không thấy model "${m}" trong danh sách của ${C.PROVIDERS[p].name}. Nếu gõ sai tên, Philomath sẽ dùng model dự phòng ${p === 'gemini' ? C.PROVIDERS.gemini.defaultModel : C.BACKUP_MODEL}.`
       : `Chưa kiểm được tên model "${m}". Bấm "Kiểm key và tải danh sách model" để xem tên có đúng không.`;
     $('modelNote').className = 'status err';
   }

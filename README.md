@@ -58,7 +58,7 @@ Chấm 10 câu khó của cùng video (27/11/2026):
 | `gemini-3-flash` | 10/10 | ~1,7× |
 | `gpt-oss-120b` | 7/10 | ~0,2× |
 
-Trong Cài đặt còn có nút tải toàn bộ danh sách model của nhà cung cấp (DeepSeek, GPT, Claude…). Model chọn bị lỗi thì Philomath tự dùng model mặc định để vẫn dịch được.
+Trong Cài đặt còn có nút tải toàn bộ danh sách model của nhà cung cấp (DeepSeek, GPT, Claude…). Model chọn bị lỗi thì Philomath tự dùng model dự phòng (`gemini-3.5-flash-lite`; nếu đang dùng chính model đó thì `gemini-3.7-flash`) để vẫn dịch được.
 
 ## Riêng tư
 

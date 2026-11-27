@@ -60,11 +60,13 @@
   /* ---------- Thanh điều khiển ---------- */
   const bar = document.createElement('div');
   bar.className = 'philo-bar';
-  bar.innerHTML = '<b>Philomath</b> <span class="philo-bar-st">đang dịch…</span> <button data-a="mode">Chỉ tiếng Việt</button> <button data-a="hide">Ẩn bản dịch</button> <button data-a="redo" title="Xóa bản dịch đã lưu của trang này và dịch lại từ đầu">Dịch lại</button> <button data-a="close">×</button>';
+  bar.innerHTML = '<b>Philomath</b> <span class="philo-bar-st">đang dịch…</span> <button data-a="mode">Chỉ tiếng Việt</button> <button data-a="hide">Ẩn bản dịch</button> <button data-a="retryall" hidden>Thử lại đoạn lỗi</button> <button data-a="redo" title="Xóa bản dịch đã lưu của trang này và dịch lại từ đầu">Dịch lại</button> <button data-a="close">×</button>';
   document.body.appendChild(bar);
   const stEl = bar.querySelector('.philo-bar-st');
   const modeBtn = bar.querySelector('[data-a="mode"]');
   const hideBtn = bar.querySelector('[data-a="hide"]');
+  const retryAllBtn = bar.querySelector('[data-a="retryall"]');
+  const failed = new Set(); // id đoạn đang hiện nút "Thử lại"
   function setViOnly(on) {
     document.documentElement.classList.toggle('philo-vi-only', on);
     modeBtn.textContent = on ? 'Song ngữ' : 'Chỉ tiếng Việt';
@@ -74,13 +76,15 @@
     if (a === 'mode') { if (!visible) toggle(true); setViOnly(!document.documentElement.classList.contains('philo-vi-only')); }
     if (a === 'hide') toggle();
     if (a === 'redo') redo();
+    if (a === 'retryall') retry([...failed]);
     if (a === 'close') { toggle(false); bar.remove(); }
   });
   async function redo() {
     if (!confirm('Xóa bản dịch đã lưu của trang này và dịch lại từ đầu? (tốn thêm một ít phí AI nếu dùng Kyma)')) return;
     await chrome.runtime.sendMessage({ type: 'philo:page-reset', url: location.href }).catch(() => {});
     for (const k of Object.keys(vi)) delete vi[k];
-    for (const b of blocks) if (b.viEl) b.viEl.textContent = '';
+    for (const b of blocks) if (b.viEl) clearFailed(b, '');
+    failed.clear();
     sent.clear(); queue = [];
     toggle(true);
     status();
@@ -95,8 +99,12 @@
   }
   function status() {
     const d = Object.keys(vi).length;
+    const f = failed.size;
+    retryAllBtn.hidden = !f;
     stEl.textContent = !blocks.length ? 'không tìm thấy đoạn văn tiếng Anh nào'
-      : d >= blocks.length ? `đã dịch ${d} đoạn` : `đang dịch ${d}/${blocks.length} đoạn…`;
+      : d >= blocks.length ? `đã dịch ${d} đoạn`
+      : d + f >= blocks.length ? `đã dịch ${d}/${blocks.length} đoạn · ${f} đoạn chưa dịch được`
+      : `đang dịch ${d}/${blocks.length} đoạn…${f ? ` · ${f} đoạn lỗi` : ''}`;
   }
 
   /* ---------- Chèn bản dịch ---------- */
@@ -128,8 +136,24 @@
         b.srcEls.push(w);
       }
     }
-    if (text) { b.viEl.classList.remove('philo-vi-fail'); (b.srcEls || []).forEach((w) => w.classList.remove('philo-keep')); }
+    if (text) { failed.delete(id); clearFailed(b, text); } else b.viEl.textContent = text;
+  }
+  function clearFailed(b, text) {
+    b.viEl.classList.remove('philo-vi-fail');
+    (b.srcEls || []).forEach((w) => w.classList.remove('philo-keep'));
     b.viEl.textContent = text;
+  }
+  // Gửi dịch lại các đoạn lỗi (một đoạn từ nút dưới đoạn, hoặc tất cả từ thanh điều khiển)
+  function retry(ids) {
+    for (const id of ids) {
+      const b = blocks[id - 1];
+      if (!b || vi[id]) continue;
+      failed.delete(id);
+      if (b.viEl) { b.viEl.classList.remove('philo-vi-fail'); b.viEl.textContent = 'đang dịch lại…'; }
+      sent.delete(id);
+    }
+    status();
+    enqueue(ids);
   }
 
   // Đoạn model không dịch được: hiện dòng báo ngay dưới đoạn, bấm thì chỉ dịch lại đoạn đó
@@ -144,14 +168,14 @@
     btn.type = 'button';
     btn.className = 'philo-retry';
     btn.textContent = 'Chưa dịch được đoạn này · Thử lại';
-    btn.addEventListener('click', () => {
-      b.viEl.classList.remove('philo-vi-fail');
-      b.viEl.textContent = 'đang dịch lại…';
-      sent.delete(id);
-      enqueue([id]);
+    btn.addEventListener('click', (e) => {
+      // Nút nằm trong trang của người khác: không để trang bắt cú bấm (thẻ link, thẻ mở/đóng…)
+      e.preventDefault(); e.stopPropagation();
+      retry([id]);
     });
     b.viEl.appendChild(btn);
     delete vi[id];
+    failed.add(id);
     status();
   }
 

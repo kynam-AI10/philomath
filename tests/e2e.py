@@ -404,6 +404,7 @@ with sync_playwright() as pw:
               "chưa dịch được" in st and stats["page"] - p0 <= 6, f"{stats['page'] - p0} lần gọi | {st[:90]}")
         mark = pg.evaluate("(() => { const b = [...document.querySelectorAll('.philo-vi-fail')]; return b.map((v) => v.querySelector('.philo-retry')?.textContent || ''); })()")
         check("Đoạn chưa dịch được: có dòng 'Thử lại' ngay dưới đoạn đó (chỉ đoạn đó)", len(mark) == 1 and "Thử lại" in mark[0], json.dumps(mark, ensure_ascii=False))
+        check("Thanh nổi: có nút 'Thử lại đoạn lỗi' và đếm đoạn lỗi", pg.is_visible(".philo-bar [data-a=retryall]"), pg.inner_text(".philo-bar-st")[:80])
         p1 = stats["page"]
         pg.click(".philo-vi-fail .philo-retry")
         for _ in range(20):
@@ -451,8 +452,8 @@ with sync_playwright() as pw:
         n0 = len(stats["auth"])
         r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
         fb = ext_call("async () => (await chrome.storage.local.get('modelFallback')).modelFallback")
-        check("Model chọn bị lỗi: tự dùng model mặc định, vẫn trả lời, ghi lại để báo người dùng",
-              bool(r.get("ok")) and stats["auth"][n0:n0 + 2] == ["test-key@kyma:broken-model", "test-key@kyma:gemini-3.7-flash"] and fb and fb.get("used") == "gemini-3.7-flash",
+        check("Model chọn bị lỗi: tự dùng model dự phòng (lite), vẫn trả lời, ghi lại để báo người dùng",
+              bool(r.get("ok")) and stats["auth"][n0:n0 + 2] == ["test-key@kyma:broken-model", "test-key@kyma:gemini-3.5-flash-lite"] and fb and fb.get("used") == "gemini-3.5-flash-lite",
               json.dumps(stats["auth"][n0:]) + " | " + json.dumps(fb, ensure_ascii=False)[:120])
         opts.reload(); opts.wait_for_selector("#key", state="attached"); opts.wait_for_timeout(500)
         check("Cài đặt: báo model đã chọn từng bị lỗi", "broken-model" in opts.inner_text("#modelNote"), opts.inner_text("#modelNote")[:100])

@@ -293,10 +293,15 @@
     // Câu dài hơn khoảng 2 dòng: chia làm 2–3 phần hiện nối tiếp, theo thời gian đã trôi trong câu
     let en = s.src, viTxt = vi;
     if (vi) {
-      if (st.cue?.id !== s.id || st.cue.vi !== vi) st.cue = { id: s.id, vi, parts: C.splitCue(vi, s.src, { dur: s.end - s.start }) };
+      // Bản dịch tới khi câu đang hiện dở: chia trong thời gian còn lại (không bỏ qua phần đầu)
+      const at = st.viAt[s.id];
+      const t0 = at != null && at > s.start && at < s.end ? at : s.start;
+      if (st.cue?.id !== s.id || st.cue.vi !== vi || st.cue.t0 !== t0 || st.cue.end !== s.end) {
+        st.cue = { id: s.id, vi, t0, end: s.end, parts: C.splitCue(vi, s.src, { dur: s.end - t0 }) };
+      }
       const parts = st.cue.parts;
       if (parts.length > 1) {
-        const f = (t - s.start) / Math.max(0.1, s.end - s.start);
+        const f = (t - t0) / Math.max(0.1, s.end - t0);
         const p = parts.find((x) => f < x.to) || parts[parts.length - 1];
         en = p.src; viTxt = p.vi;
       }

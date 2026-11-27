@@ -35,9 +35,10 @@ function chatCfg(s) {
       fallback: model === C.PROVIDERS.gemini.defaultModel ? '' : C.PROVIDERS.gemini.defaultModel, waits: [0, 5000, 15000, 30000] };
   }
   // Model người dùng chọn lỗi thì tự dùng model mặc định (đã kiểm) để vẫn dịch được
+  // Dự phòng là model rẻ (lite); đang dùng chính lite thì dự phòng là model mặc định
   const model = s.model || C.DEFAULT_MODEL;
   return { provider: 'kyma', name: 'Kyma', base: base(s), key: s.key, model,
-    fallback: s.fallbackModel || (model === C.DEFAULT_MODEL ? C.BACKUP_MODEL : C.DEFAULT_MODEL), waits: [0, 2000, 5000] };
+    fallback: s.fallbackModel || (model === C.BACKUP_MODEL ? C.DEFAULT_MODEL : C.BACKUP_MODEL), waits: [0, 2000, 5000] };
 }
 
 async function getSettings() {
@@ -287,9 +288,12 @@ async function translatePage({ url, title, blocks }, tabId) {
   for (const b of todo) { if (p.src[b.id] !== b.src) delete p.vi[b.id]; p.src[b.id] = b.src; }
   if (have.length) send(have.map((b) => ({ id: b.id, vi: p.vi[b.id] })));
   const failedIds = [];
-  const onWait = (sec, name) => chrome.tabs.sendMessage(tabId, { type: 'philo:page-wait', sec, name }).catch(() => {});
-  for (const chunk of C.pageChunks(todo)) {
-    let batch = chunk;
+  let fatal = null; // lỗi key / hết tiền: dừng cả lượt, giữ nguyên câu báo lỗi thật
+  const onWait = (sec, name) => { if (!p.dead) chrome.tabs.sendMessage(tabId, { type: 'philo:page-wait', sec, name }).catch(() => {}); };
+  const markFailed = (ids) => { if (ids.length && !p.dead) chrome.tabs.sendMessage(tabId, { type: 'philo:page-failed', ids }).catch(() => {}); };
+  const chunks = C.pageChunks(todo);
+  for (let ci = 0; ci < chunks.length; ci++) {
+    let batch = chunks[ci];
     try {
       // Lần 1 dịch cả lô; đoạn bị thiếu, mất dấu hoặc lẫn chữ Trung thì dịch lại theo nhóm nhỏ 5 đoạn, rồi từng đoạn một
       for (let attempt = 0; attempt < 3 && batch.length; attempt++) {
@@ -306,22 +310,29 @@ async function translatePage({ url, title, blocks }, tabId) {
         }
         batch = left;
       }
+      // Đánh dấu ngay các đoạn hỏng của lô này (không đợi cả bài xong) để người dùng bấm dịch lại riêng đoạn đó
       failedIds.push(...batch.map((b) => b.id));
+      markFailed(batch.map((b) => b.id));
       await savePage(url, p);
     } catch (e) {
       if (p.dead) return { ok: false, error: 'stopped' };
-      failedIds.push(...batch.filter((b) => !C.goodVi(p.vi[b.id])).map((b) => b.id));
+      const ids = batch.filter((b) => !C.goodVi(p.vi[b.id])).map((b) => b.id);
+      failedIds.push(...ids); markFailed(ids);
+      if (e instanceof KymaError && [401, 402, 403].includes(e.status)) {
+        // Các lô chưa chạy cũng cần đường thử lại sau khi người dùng sửa key / nạp tiền
+        const rest = chunks.slice(ci + 1).flat().map((b) => b.id);
+        failedIds.push(...rest); markFailed(rest);
+        fatal = e.message;
+        break;
+      }
       chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: e.message }).catch(() => {});
-      if (e instanceof KymaError && [401, 402, 403].includes(e.status)) break;
     }
   }
+  if (p.dead) return { ok: false, error: 'stopped' };
   await savePage(url, p);
-  // Đánh dấu từng đoạn chưa dịch được ngay trên trang để người dùng bấm dịch lại riêng đoạn đó
-  if (failedIds.length) {
-    chrome.tabs.sendMessage(tabId, { type: 'philo:page-failed', ids: failedIds }).catch(() => {});
-    chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: `${failedIds.length} đoạn chưa dịch được. Bấm "Thử lại" ngay dưới đoạn đó, hoặc chọn model khác trong Cài đặt.` }).catch(() => {});
-  }
-  return { ok: true };
+  if (fatal) chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: fatal }).catch(() => {});
+  else if (failedIds.length) chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: `${failedIds.length} đoạn chưa dịch được. Bấm "Thử lại" dưới đoạn đó hoặc "Thử lại đoạn lỗi" trên thanh này, hoặc chọn model khác trong Cài đặt.` }).catch(() => {});
+  return { ok: !fatal, error: fatal || undefined };
 }
 
 /* ---------------- Hỏi đáp ---------------- */
