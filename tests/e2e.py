@@ -27,7 +27,7 @@ def check(name, ok, detail=""):
     print(("ĐẠT  " if ok else "HỎNG ") + name + (f" — {detail}" if detail else ""), flush=True)
 
 # ---------------- Máy chủ giả Kyma ----------------
-stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0}
+stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0, "nodau_sent": 0}
 tts_lock = threading.Lock()
 SILENT = FIX / "silent.mp3"
 if not SILENT.exists():
@@ -76,11 +76,13 @@ class Mock(BaseHTTPRequestHandler):
             stats[key] += 1; stats["translated_ids"] += len(arr) if key == "translate" else 0
             time.sleep(0.8 + 0.02 * len(arr))
             # Bỏ sót câu thứ 3 ở lần gọi đầu để kiểm việc gọi lại phần thiếu
-            out = [{"id": o["id"], "vi": "VI: " + o["src"][:60]} for i, o in enumerate(arr) if not (key == "translate" and stats["translate"] == 1 and i == 2) and "SKIPME" not in o["src"]]
+            out = [{"id": o["id"], "vi": "VI: " + o["src"][:60] + " (đã dịch)"} for i, o in enumerate(arr) if not (key == "translate" and stats["translate"] == 1 and i == 2) and "SKIPME" not in o["src"]]
             # Lần đầu gặp đoạn CJKTEST: model lẫn chữ Trung (như "nhà设计 web")
             srcs = {o["id"]: o["src"] for o in arr}
             for o in out:
                 if "CJKTEST" in srcs[o["id"]] and stats["cjk_sent"] == 0: stats["cjk_sent"] += 1; o["vi"] += " bởi các nhà设计 web"
+                # Lần đầu gặp đoạn NODAU: model trả chữ không dấu (như báo cáo QA 27/11, bài greatwork)
+                if "NODAU" in srcs[o["id"]] and stats["nodau_sent"] == 0: stats["nodau_sent"] += 1; o["vi"] = "Ban chat cua su tham vong lam tram trong them van de nay"
             content = "```json\n" + json.dumps(out, ensure_ascii=False) + "\n```"
         elif "trợ lý học tập" in sysm:
             stats["qa"] += 1; time.sleep(0.5)
@@ -119,7 +121,7 @@ ARTICLE = "<!doctype html><html><head><meta charset='utf-8'><title>Why focus win
     f"<h2>Section {i}</h2><p>Startups should focus on one niche first and master it before expanding into adjacent markets. Paragraph number {i} explains why customers always chase the best product.</p>" for i in range(1, 13)) + "</body></html>"
 # Kiểu trang Paul Graham: cả bài trong một thẻ <font>, đoạn cách nhau bằng <br><br>, có liên kết trong đoạn
 PG = ("<!doctype html><html><head><meta charset='utf-8'><title>How to Get Startup Ideas</title></head><body><table><tr><td><font size='2' face='verdana'>"
-      + "<br><br>".join(f"Paragraph {i}: the way to get startup ideas is not to try to think of startup ideas, but to <a href='#'>look for problems</a> you have yourself, number {i}." + (" SKIPME this one stays untranslated." if i == 4 else "") + (" CJKTEST" if i == 6 else "") + (" <font color='#999999'>[<a href='#'>1</a>]</font>" if i == 2 else "") for i in range(1, 9))
+      + "<br><br>".join(f"Paragraph {i}: the way to get startup ideas is not to try to think of startup ideas, but to <a href='#'>look for problems</a> you have yourself, number {i}." + (" SKIPME this one stays untranslated." if i == 4 else "") + (" CJKTEST" if i == 6 else "") + (" NODAU" if i == 7 else "") + (" <font color='#999999'>[<a href='#'>1</a>]</font>" if i == 2 else "") for i in range(1, 9))
       + "</font></td></tr></table></body></html>")
 
 PG_INJECT = """async (id) => { await chrome.scripting.insertCSS({target: {tabId: id}, files: ['src/page.css']});
@@ -360,9 +362,11 @@ with sync_playwright() as pw:
     check("Ẩn bản dịch trên trang", not art.is_visible(".philo-vi-block"))
 
     # ---------- Trang kiểu Paul Graham (<font> + <br><br>) ----------
-    # Bản dịch cũ (cách tách đoạn của bản trước) đang lưu cho trang này: không được dùng lại
+    # Bản dịch cũ đang lưu cho trang này (bản trước 0.1.1, không có v): đoạn 1 chữ gốc KHỚP nhưng bản dịch sai
+    # (bản lỗi cũ đã ghi đè chữ gốc mới), đoạn 2 tách kiểu cũ. Cả hai không được dùng lại
     opts.evaluate("""() => chrome.storage.local.set({'page:https://example.com/pg': {url: 'https://example.com/pg', title: 'x', ids: [1, 2],
-        blocks: ['Paragraph 1 and 2 merged by the old version', 'a quote'], vi: {1: 'BẢN CŨ SAI 1', 2: 'BẢN CŨ SAI 2'}, updatedAt: 1}})""")
+        blocks: ['Paragraph 1: the way to get startup ideas is not to try to think of startup ideas, but to look for problems you have yourself, number 1.', 'a quote'],
+        vi: {1: 'BẢN CŨ SAI 1 khối gộp nhiều đoạn', 2: 'BẢN CŨ SAI 2'}, updatedAt: 1}})""")
     pg = ctx.new_page(); pg.goto("https://example.com/pg")
     pg_id = ext_call("async () => (await chrome.tabs.query({url: 'https://example.com/pg'}))[0].id")
     ext_call(PG_INJECT, pg_id)
@@ -373,6 +377,7 @@ with sync_playwright() as pw:
     check("Trang <br><br>: bản Việt nằm ngay sau đúng đoạn của nó", pg.evaluate(PG_ORDER_JS))
     body0 = pg.evaluate("document.body.innerText")
     check("Bản dịch cũ của trang (tách đoạn kiểu cũ) không bị dùng lại", "BẢN CŨ" not in body0)
+    check("Bản dịch mất dấu tiếng Việt được dịch lại", "Ban chat cua" not in body0 and (REAL_KEY or stats["nodau_sent"] == 1))
     check("Bản dịch lẫn chữ Trung được dịch lại / làm sạch", not re.search(r"[㐀-鿿]", body0) and (REAL_KEY or stats["cjk_sent"] == 1))
     check("Đoạn có chú thích chữ xám: bản Việt không nằm trong thẻ <font color>", pg.evaluate("[...document.querySelectorAll('.philo-vi-block')].every((v) => !v.closest('font[color]'))"))
     check("Bản dịch không nằm trong liên kết", pg.evaluate("[...document.querySelectorAll('.philo-vi-block')].every((v) => !v.closest('a'))"))
@@ -384,6 +389,15 @@ with sync_playwright() as pw:
     pg.click(".philo-bar [data-a=hide]")
     body = pg.evaluate("document.body.innerText")
     check("'Ẩn bản dịch' khi đang 'Chỉ tiếng Việt': trả về đủ bản gốc tiếng Anh", "Paragraph 1: the way" in body and "Paragraph 8:" in body and "VI:" not in body)
+    saved = ext_call("async () => (await chrome.storage.local.get('page:https://example.com/pg'))['page:https://example.com/pg']")
+    check("Bản lưu trang mới có số phiên bản và không còn bản dịch cũ", saved.get("v") == 2 and "BẢN CŨ" not in json.dumps(saved, ensure_ascii=False))
+    # Nút "Dịch lại" trên thanh bài viết: xóa bản lưu, dịch lại cả trang
+    before = stats["page"]
+    pg.once("dialog", lambda d: d.accept())
+    pg.click(".philo-bar [data-a=redo]")
+    pg.wait_for_function("[...document.querySelectorAll('.philo-vi-block')].filter((v) => v.textContent.trim()).length >= 7", timeout=30000)
+    vis = pg.evaluate("[...document.querySelectorAll('.philo-vi-block')].filter((v) => v.offsetParent && v.textContent.trim()).length")
+    check("Nút 'Dịch lại' của bài viết: gọi dịch lại và hiện lại bản dịch", stats["page"] > before and vis >= 7, f"{stats['page'] - before} lần gọi, {vis} đoạn hiện")
 
     # ---------- Chi phí ----------
     usage = ext_call("async () => { const k = 'usage:' + new Date().toISOString().slice(0, 7); return (await chrome.storage.local.get(k))[k]; }")

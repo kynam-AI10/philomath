@@ -60,7 +60,7 @@
   /* ---------- Thanh điều khiển ---------- */
   const bar = document.createElement('div');
   bar.className = 'philo-bar';
-  bar.innerHTML = '<b>Philomath</b> <span class="philo-bar-st">đang dịch…</span> <button data-a="mode">Chỉ tiếng Việt</button> <button data-a="hide">Ẩn bản dịch</button> <button data-a="close">×</button>';
+  bar.innerHTML = '<b>Philomath</b> <span class="philo-bar-st">đang dịch…</span> <button data-a="mode">Chỉ tiếng Việt</button> <button data-a="hide">Ẩn bản dịch</button> <button data-a="redo" title="Xóa bản dịch đã lưu của trang này và dịch lại từ đầu">Dịch lại</button> <button data-a="close">×</button>';
   document.body.appendChild(bar);
   const stEl = bar.querySelector('.philo-bar-st');
   const modeBtn = bar.querySelector('[data-a="mode"]');
@@ -73,8 +73,19 @@
     const a = e.target.dataset.a;
     if (a === 'mode') { if (!visible) toggle(true); setViOnly(!document.documentElement.classList.contains('philo-vi-only')); }
     if (a === 'hide') toggle();
+    if (a === 'redo') redo();
     if (a === 'close') { toggle(false); bar.remove(); }
   });
+  async function redo() {
+    if (!confirm('Xóa bản dịch đã lưu của trang này và dịch lại từ đầu? (tốn thêm một ít phí Kyma)')) return;
+    await chrome.runtime.sendMessage({ type: 'philo:page-reset', url: location.href }).catch(() => {});
+    for (const k of Object.keys(vi)) delete vi[k];
+    for (const b of blocks) if (b.viEl) b.viEl.textContent = '';
+    sent.clear(); queue = [];
+    toggle(true);
+    status();
+    enqueue(blocks.map((b) => b.id));
+  }
   function toggle(force) {
     visible = force ?? !visible;
     if (!visible) setViOnly(false); // ẩn bản dịch thì luôn trả về bản gốc tiếng Anh

@@ -187,3 +187,36 @@ test('mergeTranslations: bản dịch lẫn chữ Trung → coi là thiếu (rej
   assert.match(C.pageMessages({ blocks: [{ id: 1, src: 'x' }] })[0].content, /không chèn chữ Trung/);
   assert.match(C.translateMessages({ batch: [{ id: 1, src: 'x' }] })[0].content, /mmm/);
 });
+
+test('mergeTranslations: bản dịch mất dấu → coi là thiếu (strict); bỏ từ đệm Mmm', () => {
+  const b = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+  const arr = [
+    { id: 1, vi: 'Ban chat cua su tham vong lam tram trong them van de nay' },
+    { id: 2, vi: 'Thực tế, ngày nay... Mmm.' },
+    { id: 3, vi: 'Mmm.' },
+    { id: 4, vi: 'OK Vercel' },
+  ];
+  const r1 = C.mergeTranslations(b, arr, { strict: true });
+  assert.deepEqual(r1.missing, [1]);
+  assert.equal(r1.map[2], 'Thực tế, ngày nay...');
+  assert.equal(r1.map[3], 'Mmm.'); // cả câu chỉ là từ đệm thì giữ, không để trống
+  assert.equal(r1.map[4], 'OK Vercel'); // câu ngắn tên riêng không bị coi là mất dấu
+  const r2 = C.mergeTranslations(b, arr);
+  assert.equal(r2.missing.length, 0);
+  assert.equal(C.goodVi(arr[0].vi), false);
+  assert.equal(C.goodVi('bởi các nhà设计 web'), false);
+  assert.equal(C.goodVi('Tôi nghĩ anh là vị khách được mong đợi nhất'), true);
+  assert.equal(C.cleanVi('…điều đó tạo ra... Mmm.'), '…điều đó tạo ra...');
+  assert.match(C.pageMessages({ blocks: [{ id: 1, src: 'x' }] })[0].content, /có dấu đầy đủ/);
+});
+
+test('fixTimings: bản lưu cũ có câu xen ngắn 0,75 giây được chỉnh lên ≥ 1 giây', () => {
+  const s = C.fixTimings([
+    { id: 1, start: 67.0, end: 68.2, src: 'When I come back, No. Vercel' },
+    { id: 2, start: 68.25, end: 69.0, src: "That's amazing." },
+    { id: 3, start: 69.0, end: 71.5, src: 'is our infrastructure provider.' },
+  ]);
+  assert.ok(s[1].end - s[1].start >= 0.99, JSON.stringify(s));
+  assert.ok(s[2].end - s[2].start >= 1.0);
+  assert.ok(s[0].end <= s[1].start && s[1].end <= s[2].start);
+});

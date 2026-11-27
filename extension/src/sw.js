@@ -90,7 +90,11 @@ const recKey = (videoId) => `transcript:yt:${videoId}`;
 
 async function loadRecord(videoId) {
   const k = recKey(videoId);
-  return (await chrome.storage.local.get(k))[k] || null;
+  const rec = (await chrome.storage.local.get(k))[k] || null;
+  // Bản lưu của phiên bản cũ: chỉnh lại mốc giờ (câu ngắn đủ 1 giây) và bỏ từ đệm, không phải dịch lại
+  if (rec?.sents?.length) C.fixTimings(rec.sents);
+  if (rec?.vi) for (const id of Object.keys(rec.vi)) rec.vi[id] = C.cleanVi(rec.vi[id]);
+  return rec;
 }
 async function saveRecord(job) {
   await chrome.storage.local.set({
@@ -180,7 +184,7 @@ async function runBatch(job, s, batch) {
     try {
       const r = await kymaChat(s, C.translateMessages({ title: job.title, ctx: job.ctx, glossary: s.glossary, prev, batch: todo }), { json: true });
       job.cost += r.cost;
-      const { map, missing } = C.mergeTranslations(todo, r.data, { rejectCJK: attempt < 2 });
+      const { map, missing } = C.mergeTranslations(todo, r.data, { strict: attempt < 2 });
       Object.assign(job.vi, map);
       const items = Object.entries(map).map(([id, vi]) => ({ id: Number(id), vi }));
       notify(job, { type: 'philo:batch', videoId: job.videoId, items, done: Object.keys(job.vi).length, total: job.sents.length, cost: job.cost });
@@ -199,24 +203,36 @@ async function runBatch(job, s, batch) {
 
 const pages = new Map(); // url → {title, src: {id: text}, vi: {id: text}}
 const pageKey = (url) => 'page:' + url.split('#')[0];
+// Bản lưu trang trước 0.1.1 có thể lệch (chữ gốc mới, bản dịch cũ) nên không dùng lại
+const PAGE_CACHE_V = 2;
 async function savePage(url, p) {
+  if (p.dead) return;
   const ids = Object.keys(p.src).map(Number).sort((a, b) => a - b);
-  await chrome.storage.local.set({ [pageKey(url)]: { url, title: p.title, blocks: ids.map((i) => p.src[i]), ids, vi: p.vi, updatedAt: Date.now() } });
+  await chrome.storage.local.set({ [pageKey(url)]: { v: PAGE_CACHE_V, url, title: p.title, blocks: ids.map((i) => p.src[i]), ids, vi: p.vi, updatedAt: Date.now() } });
+}
+async function resetPage(url) {
+  const old = pages.get(url.split('#')[0]);
+  if (old) old.dead = true; // lượt dịch đang chạy của bản cũ không ghi đè nữa
+  pages.delete(url.split('#')[0]);
+  await chrome.storage.local.remove(pageKey(url));
+  return { ok: true };
 }
 async function translatePage({ url, title, blocks }, tabId) {
   const s = await getSettings();
   const k = url.split('#')[0];
   let p = pages.get(k);
   if (!p) {
-    const cached = (await chrome.storage.local.get(pageKey(url)))[pageKey(url)];
+    let cached = (await chrome.storage.local.get(pageKey(url)))[pageKey(url)];
+    if (cached && cached.v !== PAGE_CACHE_V) cached = null;
     p = { title, src: {}, vi: cached?.vi || {} };
     if (cached?.ids) cached.ids.forEach((id, i) => { p.src[id] = cached.blocks[i]; });
     pages.set(k, p);
   }
   p.title = title || p.title;
   const send = (items) => chrome.tabs.sendMessage(tabId, { type: 'philo:page-batch', items }).catch(() => {});
-  // So với chữ gốc đã lưu TRƯỚC khi cập nhật: cách tách đoạn đổi (bản cũ) thì bỏ bản dịch cũ của đoạn đó
-  const fresh = (b) => p.vi[b.id] && p.src[b.id] === b.src;
+  // So với chữ gốc đã lưu TRƯỚC khi cập nhật: cách tách đoạn đổi thì bỏ bản dịch cũ của đoạn đó;
+  // bản dịch đã lưu mà lẫn chữ Trung/Nhật/Hàn hoặc mất dấu cũng dịch lại
+  const fresh = (b) => C.goodVi(p.vi[b.id]) && p.src[b.id] === b.src;
   const have = blocks.filter(fresh);
   const todo = blocks.filter((b) => !fresh(b));
   for (const b of todo) { if (p.src[b.id] !== b.src) delete p.vi[b.id]; p.src[b.id] = b.src; }
@@ -224,9 +240,11 @@ async function translatePage({ url, title, blocks }, tabId) {
   for (let i = 0; i < todo.length; i += 30) {
     let batch = todo.slice(i, i + 30);
     try {
-      for (let attempt = 0; attempt < 2 && batch.length; attempt++) {
+      for (let attempt = 0; attempt < 3 && batch.length; attempt++) {
         const r = await kymaChat(s, C.pageMessages({ title: p.title, glossary: s.glossary, blocks: batch }), { json: true });
-        const { map, missing } = C.mergeTranslations(batch.map((b) => ({ id: b.id })), r.data, { rejectCJK: attempt === 0 });
+        // 2 lần đầu: bản lẫn chữ Trung/Nhật/Hàn hoặc mất dấu bị coi là thiếu và gửi dịch lại
+        const { map, missing } = C.mergeTranslations(batch.map((b) => ({ id: b.id })), r.data, { strict: attempt < 2 });
+        if (p.dead) return { ok: false, error: 'stopped' };
         Object.assign(p.vi, map);
         send(Object.entries(map).map(([id, v]) => ({ id: Number(id), vi: v })));
         batch = batch.filter((b) => missing.includes(b.id));
@@ -433,6 +451,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return j ? { ok: true, title: j.title, url: j.url, sents: j.sents, vi: j.vi, cost: j.cost, lag: j.lag, active: j.active } : { ok: false };
       }
       case 'philo:page': return translatePage(msg, tabId);
+      case 'philo:page-reset': return resetPage(msg.url);
       case 'philo:tts': return ttsKyma(msg);
       case 'philo:test-key': {
         const s = await getSettings();

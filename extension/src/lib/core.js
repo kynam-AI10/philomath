@@ -126,7 +126,11 @@
         next.src = `${x.src} ${next.src}`; next.start = x.start;
       } else merged.push({ ...x });
     }
-    const sents = merged.map((x, i) => ({ id: i + 1, start: x.start, end: x.end, src: x.src }));
+    return fixTimings(merged.map((x, i) => ({ id: i + 1, start: x.start, end: x.end, src: x.src })));
+  }
+
+  /** Chỉnh mốc giờ (cũng dùng cho bản lưu của phiên bản cũ). Sửa tại chỗ và trả lại mảng. */
+  function fixTimings(sents) {
     // Nối liền: kết thúc câu không vượt quá đầu câu sau; câu quá ngắn được kéo dài tới 1 giây nếu còn chỗ
     for (let i = 0; i < sents.length - 1; i++) {
       if (sents[i].end > sents[i + 1].start) sents[i].end = sents[i + 1].start;
@@ -226,9 +230,22 @@
     ];
   }
 
-  const VI_ONLY = 'Chỉ viết tiếng Việt bằng chữ Latin; tuyệt đối không chèn chữ Trung, Nhật, Hàn.';
+  const VI_ONLY = 'Chỉ viết tiếng Việt có dấu đầy đủ bằng chữ Latin; tuyệt đối không chèn chữ Trung, Nhật, Hàn.';
   const CJK = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
   const CJK_ALL = /[぀-ヿ㐀-鿿가-힯豈-﫿]+/g;
+  const VI_MARK = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+  // Câu tiếng Việt từ 4 chữ trở lên mà không có dấu nào: model trả về chữ không dấu
+  const unaccented = (vi) => (vi.match(/[A-Za-z]{2,}/g) || []).length >= 4 && !VI_MARK.test(vi);
+  // Từ đệm model còn để lại ("Mmm.", "Mhm") — chỉ bỏ khi câu còn chữ khác
+  const FILLER = /(^|[\s(…])(?:m{2,}h?m*|mhm+|hmm+|ừm+|uh+m*|um+)[.,!…]*(?=\s|$)/giu;
+  const stripFillers = (vi) => {
+    const t = vi.replace(FILLER, '$1').replace(/\s{2,}/g, ' ').trim();
+    return /[\p{L}\d]/u.test(t) ? t : vi;
+  };
+  /** Bỏ từ đệm còn sót trong bản dịch đã lưu (bản cũ). */
+  const cleanVi = (vi) => (typeof vi === 'string' && vi ? stripFillers(vi) : vi);
+  /** Bản dịch đã lưu còn dùng được không (bỏ bản lẫn chữ Trung/Nhật/Hàn hoặc mất dấu). */
+  const goodVi = (vi) => typeof vi === 'string' && !!vi.trim() && !CJK.test(vi) && !unaccented(vi);
 
   function translateMessages({ title, ctx, glossary, prev, batch }) {
     const sys = [
@@ -284,17 +301,21 @@
   }
 
   /** Ghép kết quả dịch: trả {map: {id: vi}, missing: [id]}. Bỏ id lạ, bỏ chuỗi rỗng.
-   *  rejectCJK: coi bản dịch lẫn chữ Trung/Nhật/Hàn là thiếu (để dịch lại); không thì bỏ các chữ đó đi. */
-  function mergeTranslations(batch, arr, { rejectCJK = false } = {}) {
+   *  strict: coi bản dịch lẫn chữ Trung/Nhật/Hàn hoặc mất hết dấu tiếng Việt là thiếu (để dịch lại);
+   *  không strict thì bỏ chữ Trung/Nhật/Hàn đi và nhận bản dịch. (rejectCJK = tên cũ của strict) */
+  function mergeTranslations(batch, arr, { strict = false, rejectCJK = false } = {}) {
+    strict = strict || rejectCJK;
     const want = new Set(batch.map((s) => s.id));
     const map = {};
     for (const o of Array.isArray(arr) ? arr : []) {
       const id = Number(o && o.id);
       let vi = o && typeof o.vi === 'string' ? o.vi.trim() : '';
       if (CJK.test(vi)) {
-        if (rejectCJK) continue;
+        if (strict) continue;
         vi = vi.replace(CJK_ALL, '').replace(/\s{2,}/g, ' ').trim();
       }
+      if (strict && unaccented(vi)) continue;
+      if (vi) vi = stripFillers(vi);
       if (want.has(id) && vi) map[id] = vi;
     }
     return { map, missing: batch.filter((s) => !(s.id in map)).map((s) => s.id) };
@@ -326,7 +347,7 @@
   const api = {
     DEFAULT_MODEL, MODELS, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, groupSentences, findAt, nextBatch, bufferAhead,
     parseGlossary, glossaryToText, glossaryForPrompt, fmtTime, parseTime, contextMessages, translateMessages,
-    qaMessages, pageMessages, parseJsonLoose, mergeTranslations, estimateUsd, countWords, speechRate, extractTimestamps,
+    qaMessages, pageMessages, parseJsonLoose, mergeTranslations, goodVi, cleanVi, fixTimings, estimateUsd, countWords, speechRate, extractTimestamps,
   };
   root.PhiloCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
