@@ -1,0 +1,86 @@
+<p align="center"><img src="extension/icons/icon128.png" width="72" alt="Philomath"></p>
+
+<h1 align="center">Philomath</h1>
+<p align="center"><b>Học từ video và bài viết tiếng Anh bằng tiếng Việt.</b><br>Phụ đề dịch theo ngữ cảnh, đúng thuật ngữ, hiện đúng lúc người nói. Có lồng tiếng, hỏi đáp và ghi chú.</p>
+
+---
+
+*English: Philomath is a Chrome/Edge extension that turns English YouTube videos and articles into Vietnamese. It translates the whole video in context (with a glossary for technical terms), stays ahead of playback so subtitles never lag, and adds Vietnamese voice-over, Q&A with clickable timestamps, and notes. Bring your own [Kyma](https://kymaapi.com) API key. MIT licensed.*
+
+## Vì sao làm
+
+Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động dịch" của YouTube thì dịch từng câu rời, sai thuật ngữ chuyên ngành, có lúc chậm hơn hình nên mất mạch xem. Philomath làm khác ở hai chỗ:
+
+1. **Hiểu cả video trước khi dịch.** Rút chủ đề, người nói, cách xưng hô và thuật ngữ, rồi mới dịch từng đoạn. Các từ như "MRR", "agent", "SaaS" được giữ đúng theo bảng thuật ngữ bạn chọn.
+2. **Luôn dịch đi trước chỗ đang xem.** Phụ đề tiếng Việt hiện cùng lúc với câu gốc. Tua tới đâu thì dịch chỗ đó trước.
+
+## Làm được gì
+
+| | |
+|---|---|
+| 🎬 **Phụ đề Việt trên YouTube** | Bấm nút **VI** trên trình phát. Song ngữ hoặc chỉ tiếng Việt, chỉnh cỡ chữ được |
+| 🔊 **Lồng tiếng Việt** | Tiếng gốc nhỏ lại, giọng Việt đọc theo từng câu. Tạm dừng, tua, đổi tốc độ đều theo kịp |
+| 💬 **Hỏi đáp** | Hỏi bằng tiếng Việt về nội dung. Câu trả lời có mốc thời gian, bấm vào là nhảy tới đoạn đó |
+| 📝 **Ghi chú** | Lưu câu thoại hay câu trả lời bằng một bấm, xuất ra Markdown |
+| 📄 **Dịch bài viết** | Song ngữ từng đoạn ngay trên trang, phần đang đọc được dịch trước |
+| 🎧 **Video không phụ đề** | Bấm biểu tượng Philomath → **Nghe và dịch tab này**: nghe tiếng, chép lời, dịch (thử nghiệm, trễ khoảng 10–12 giây) |
+| 💾 **Xem lại miễn phí** | Bản dịch lưu trong máy bạn, mở lại video không tốn tiền dịch lần hai |
+
+## Cài đặt (khoảng 3 phút)
+
+1. Tải mã nguồn: bấm **Code → Download ZIP** rồi giải nén. Hoặc `git clone` repo này.
+2. Mở `chrome://extensions` (Edge: `edge://extensions`). Bật **Developer mode** (Chế độ nhà phát triển), bấm **Load unpacked** (Tải tiện ích đã giải nén) rồi chọn thư mục **`extension`**.
+3. Trang Cài đặt của Philomath tự mở. Dán **key Kyma**, bấm **Kiểm key**, rồi **Lưu cài đặt**.
+   - Lấy key ở [kymaapi.com](https://kymaapi.com). Nên đặt giới hạn chi tiêu trên Kyma.
+4. Mở một video YouTube tiếng Anh có phụ đề (CC), bấm nút **VI** ở góc dưới bên phải trình phát.
+5. Muốn hỏi đáp và ghi chú: bấm biểu tượng Philomath trên thanh công cụ, chọn **Mở khung học**.
+
+> **Muốn lồng tiếng miễn phí, hãy dùng Microsoft Edge.** Edge có sẵn giọng tiếng Việt tự nhiên (HoaiMy, NamMinh). Chrome thường không có giọng Việt, khi đó Philomath dùng giọng của Kyma (tốn phí).
+
+## Chi phí
+
+Bạn trả thẳng cho Kyma theo mức dùng. Philomath không thu gì và không có máy chủ riêng.
+
+| Việc | Model mặc định `gemini-3.5-flash-lite` |
+|---|---|
+| Dịch 5 phút video | khoảng 0,0115 USD (đo 27/11/2026) |
+| Dịch 30 phút video | khoảng 0,07 USD |
+| Xem lại video đã dịch | 0 USD |
+
+Có tùy chọn `gemini-3.7-flash`: câu mượt hơn, nhưng đắt gấp khoảng 3 lần và chậm hơn. Đổi trong Cài đặt.
+
+## Riêng tư
+
+- Key, bản dịch và ghi chú chỉ nằm trong máy bạn (`chrome.storage.local`).
+- Lời thoại chỉ được gửi tới Kyma để dịch. Không có máy chủ trung gian, không thu thập dữ liệu.
+- Philomath chỉ đọc phụ đề mà trình phát YouTube đã tải cho chính bạn. Không tải video, không xuất file phụ đề để chia sẻ.
+
+## Cách hoạt động (cho người muốn sửa code)
+
+- **`extension/src/yt-main.js`:** chạy trong trang YouTube, bắt gói phụ đề trình phát tự tải (`/api/timedtext`).
+- **`extension/src/lib/core.js`:** gom mẩu phụ đề thành câu dễ đọc, hàng đợi dịch đi trước chỗ đang xem, câu lệnh cho model. Không phụ thuộc trình duyệt, có bộ kiểm.
+- **`extension/src/sw.js`:** service worker, nơi duy nhất gọi Kyma. Lưu tiến độ sau mỗi lô để không dịch lại.
+- **`extension/src/yt-content.js`:** nút VI, lớp phụ đề khớp từng khung hình, lồng tiếng, nhật ký độ trễ.
+- **`extension/src/sidepanel.*`:** khung học: lời thoại, hỏi đáp, ghi chú.
+- **`extension/src/page.js`:** dịch bài viết song ngữ.
+
+Chạy bộ kiểm:
+
+```bash
+node --test tests/core.test.js                          # logic lõi
+python tests/make_fixture.py <video.mp4> <thư mục>      # dựng dữ liệu kiểm từ một video của bạn
+python tests/e2e.py <thư mục>                           # kiểm đầu-cuối trong Chromium, Kyma giả, không tốn tiền
+python tests/e2e_listen.py <thư mục>                    # kiểm chế độ nghe tab
+```
+
+JavaScript thuần, không cần bước build. Góp ý và PR đều được chào đón.
+
+## Giới hạn hiện tại
+
+- Nguồn: tiếng Anh. Đích: tiếng Việt.
+- Phụ đề khớp từng câu mới có trên YouTube. Video không có phụ đề (Facebook, trang khác) dùng **Nghe và dịch tab này**: đang thử nghiệm, phụ đề trễ khoảng 10–12 giây so với tiếng (đo 27/11/2026).
+- YouTube có thể đổi cách tải phụ đề bất cứ lúc nào. Nếu nút VI báo không lấy được phụ đề, hãy bật CC rồi bấm lại, hoặc mở issue.
+
+## Giấy phép
+
+[MIT](LICENSE)

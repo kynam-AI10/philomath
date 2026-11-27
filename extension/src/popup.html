@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Philomath</title>
+  <link rel="stylesheet" href="ui.css">
+  <style>
+    body { width: 300px; padding: 14px; }
+    .stack { display: grid; gap: 8px; margin: 12px 0; }
+    .stack button { width: 100%; text-align: left; }
+    .foot { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; }
+    #msg { min-height: 0; }
+  </style>
+</head>
+<body>
+  <div class="brand"><img src="../icons/icon32.png" alt=""><span>Philomath</span></div>
+  <p class="muted" id="where" style="margin-top:6px"></p>
+  <div class="stack">
+    <button id="video" class="primary" hidden>▶ Dịch video này</button>
+    <button id="panel" hidden>☰ Mở khung học (lời thoại, hỏi đáp, ghi chú)</button>
+    <button id="page" hidden>Dịch trang này (song ngữ)</button>
+    <button id="listen" hidden>🎧 Nghe và dịch tab này (video không phụ đề)</button>
+  </div>
+  <div id="msg" class="status"></div>
+  <div class="foot">
+    <span class="muted" id="usage"></span>
+    <a href="#" id="opts">Cài đặt</a>
+  </div>
+<script src="popup.js"></script>
+</body>
+</html>

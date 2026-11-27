@@ -1,0 +1,333 @@
+/* Philomath core: logic dùng chung cho content script, service worker và bộ kiểm Node.
+   Không phụ thuộc DOM hay chrome.*. Gắn vào globalThis.PhiloCore; trong Node thì module.exports. */
+(function (root) {
+  'use strict';
+
+  const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+  const MODELS = [
+    { id: 'gemini-3.5-flash-lite', label: 'Nhanh, rẻ (mặc định)', usdPerWord: 0.0115 / 903 },
+    { id: 'gemini-3.7-flash', label: 'Chất lượng cao, chậm hơn', usdPerWord: 0.0346 / 903 },
+  ];
+  // Thuật ngữ mặc định: giữ nguyên tiếng Anh. Người dùng sửa trong Cài đặt.
+  // Thuật ngữ giữ nguyên tiếng Anh. Từ thông dụng (product, cloud, founder…) để model dịch sang tiếng Việt.
+  const OLD_DEFAULT_GLOSSARY_V1 = ['MRR', 'ARR', 'SaaS', 'B2B', 'B2C', 'ICP', 'GTM', 'PMF', 'agent', 'AI agent', 'coding agent', 'prompt',
+    'startup', 'founder', 'product', 'e-commerce', 'niche', 'skill', 'deploy', 'cloud', 'framework',
+    'open source', 'frontend', 'backend', 'API', 'MVP', 'pricing', 'freemium', 'subscription', 'workflow', 'feedback'];
+  const DEFAULT_GLOSSARY = [
+    'MRR', 'ARR', 'SaaS', 'B2B', 'B2C', 'ICP', 'GTM', 'PMF', 'API', 'MVP', 'agent', 'AI agent', 'coding agent', 'prompt', 'startup',
+  ].map((g) => ({ src: g, vi: '' }));
+
+  /* ---------- Phụ đề YouTube (json3) → từ có mốc thời gian ---------- */
+
+  /** json3 → danh sách từ {t, end, w}. Phụ đề tự động có mốc từng từ (tOffsetMs);
+   *  phụ đề làm tay mỗi sự kiện một dòng → chia đều thời lượng cho các từ. */
+  function json3ToWords(j) {
+    const events = (j && j.events) || [];
+    const words = [];
+    for (const ev of events) {
+      if (!ev.segs) continue;
+      const t0 = (ev.tStartMs || 0) / 1000;
+      const dur = (ev.dDurationMs || 0) / 1000;
+      const segs = ev.segs.filter((s) => s.utf8 && s.utf8.trim() && s.utf8 !== '\n');
+      if (!segs.length) continue;
+      const hasOffsets = segs.length > 1 && segs.some((s) => s.tOffsetMs);
+      if (hasOffsets) {
+        segs.forEach((s, i) => {
+          const t = t0 + (s.tOffsetMs || 0) / 1000;
+          const next = segs[i + 1];
+          // Từ cuối dòng: trình phát giữ dòng trên màn lâu hơn lúc nói, nên lấy tối đa 0,8 giây sau khi bắt đầu từ
+          const end = next ? t0 + (next.tOffsetMs || 0) / 1000 : Math.min(t0 + dur, t + 0.8);
+          for (const w of s.utf8.trim().split(/\s+/)) words.push({ t, end: Math.max(end, t + 0.05), w });
+        });
+      } else {
+        const text = segs.map((s) => s.utf8).join('').replace(/\s+/g, ' ').trim();
+        const ws = text.split(' ').filter(Boolean);
+        const step = ws.length ? (dur || ws.length * 0.35) / ws.length : 0;
+        ws.forEach((w, i) => words.push({ t: t0 + i * step, end: t0 + (i + 1) * step, w }));
+      }
+    }
+    words.sort((a, b) => a.t - b.t);
+    // Bỏ từ trùng do sự kiện chồng nhau (phụ đề tự động lặp dòng)
+    const out = [];
+    for (const w of words) {
+      const last = out[out.length - 1];
+      if (last && last.w === w.w && Math.abs(last.t - w.t) < 0.05) continue;
+      out.push(w);
+    }
+    return out;
+  }
+
+  /** Gom từ thành câu phụ đề dễ đọc: cắt ở dấu câu; khi lặng > maxGap giây; khi đã đủ softWords từ thì cắt ở
+   *  chỗ ngắt hơi (> softGap giây) hoặc trước từ nối; không quá maxLen giây hoặc maxWords từ. */
+  const CONJ = new Set(['and', 'but', 'so', 'because', 'which', 'that', 'when', 'where', 'while', 'if', 'or', 'then', 'like', 'um', 'uh']);
+  const END_RE = /[.!?]["')\]]?$/;
+  const ABBR_RE = /^(mr|mrs|dr|vs|etc|e\.g|i\.e)\.$/i;
+  const isEnd = (w) => END_RE.test(w) && !ABBR_RE.test(w);
+
+  /** Gom từ thành câu phụ đề dễ đọc.
+   *  - ">>" trong phụ đề YouTube = đổi người nói: luôn ngắt câu ở đó và bỏ ký hiệu.
+   *  - Phụ đề có dấu câu: ngắt ở dấu câu; câu quá dài mới ngắt ở dấu phẩy hoặc chỗ ngắt hơi.
+   *  - Phụ đề không dấu câu: đủ softWords từ thì ngắt ở chỗ ngắt hơi hoặc trước từ nối.
+   *  - Không ngắt nếu trong 3 từ tới câu sẽ kết thúc (tránh mẩu đuôi 1–2 từ); mẩu < 1 giây, ≤ 3 từ được gộp vào câu bên cạnh. */
+  function groupSentences(words, opt = {}) {
+    const ends = words.filter((x) => isEnd(x.w)).length;
+    const punct = words.length > 0 && ends / words.length > 0.02;
+    const maxGap = opt.maxGap ?? 0.7;
+    const softGap = opt.softGap ?? (punct ? 0.45 : 0.25);
+    const maxLen = opt.maxLen ?? (punct ? 9 : 7);
+    const softWords = opt.softWords ?? (punct ? 15 : 9);
+    const maxWords = opt.maxWords ?? (punct ? 26 : 18);
+    const raw = [];
+    let cur = [];
+    let spk = 0;
+    const flush = () => {
+      if (!cur.length) return;
+      const src = cur.map((x) => x.w).join(' ').replace(/\s+([,.!?;:])/g, '$1').trim();
+      if (src && !/^\[.*\]$/.test(src)) raw.push({ start: round2(cur[0].t), end: round2(cur[cur.length - 1].end), src, spk });
+      cur = [];
+    };
+    for (let i = 0; i < words.length; i++) {
+      let w = words[i];
+      if (w.w.includes('>>')) {
+        flush(); spk++;
+        const rest = w.w.replace(/>>/g, '').trim();
+        if (!rest) continue;
+        w = { ...w, w: rest };
+      }
+      const prev = cur[cur.length - 1];
+      if (prev) {
+        const gap = w.t - prev.end;
+        const endsSoon = words.slice(i, i + 3).some((x) => isEnd(x.w) && !x.w.includes('>>'));
+        const softHit = punct
+          ? (gap > softGap || /[,;:]$/.test(prev.w))
+          : (gap > softGap || CONJ.has(w.w.toLowerCase().replace(/[^a-z]/g, '')) || /[,;:]$/.test(prev.w));
+        const soft = cur.length >= softWords && softHit && !endsSoon;
+        const hard = gap > maxGap || w.end - cur[0].t > maxLen || cur.length >= maxWords;
+        if (soft || hard) flush();
+      }
+      cur.push(w);
+      if (isEnd(w.w)) flush();
+    }
+    flush();
+    // Gộp mẩu quá ngắn (< 1 giây, ≤ 3 từ) vào câu trước cùng người nói, không thì vào câu sau
+    const merged = [];
+    for (let i = 0; i < raw.length; i++) {
+      const x = raw[i];
+      const nw = x.src.split(/\s+/).length;
+      const prev = merged[merged.length - 1];
+      const next = raw[i + 1];
+      // Chỉ gộp khi mẩu ngắn không có đủ chỗ để hiện ít nhất 0,8 giây (câu sau tới quá sát)
+      const room = (next ? next.start : Infinity) - x.start;
+      const short = nw <= 3 && room < 0.8;
+      const fits = (y) => y.src.split(/\s+/).length + nw <= maxWords + 4;
+      if (short && prev && prev.spk === x.spk && x.start - prev.end < 0.8 && fits(prev)) {
+        prev.src = `${prev.src} ${x.src}`; prev.end = x.end;
+      } else if (short && next && next.spk === x.spk && next.start - x.end < 0.8 && fits(next)) {
+        next.src = `${x.src} ${next.src}`; next.start = x.start;
+      } else merged.push({ ...x });
+    }
+    const sents = merged.map((x, i) => ({ id: i + 1, start: x.start, end: x.end, src: x.src }));
+    // Nối liền: kết thúc câu không vượt quá đầu câu sau; câu quá ngắn được kéo dài tới 1 giây nếu còn chỗ
+    for (let i = 0; i < sents.length - 1; i++) {
+      if (sents[i].end > sents[i + 1].start) sents[i].end = sents[i + 1].start;
+      if (sents[i].end - sents[i].start < 1.0) sents[i].end = Math.min(sents[i].start + 1.0, sents[i + 1].start);
+      // Vẫn dưới 1 giây vì câu sau tới quá sát: lùi đầu câu sau một chút (câu sau vẫn còn ≥ 1 giây)
+      const need = sents[i].start + 1.0;
+      if (sents[i].end < need && sents[i + 1].end - need >= 1.0) { sents[i + 1].start = round2(need); sents[i].end = round2(need); }
+    }
+    return sents;
+  }
+
+  function round2(x) { return Math.round(x * 100) / 100; }
+
+  /** Tìm câu đang phát tại thời điểm t (tìm nhị phân). Trả chỉ số hoặc -1. */
+  function findAt(sents, t) {
+    let lo = 0, hi = sents.length - 1, ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (sents[mid].start <= t) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    if (ans < 0) return -1;
+    // Giữ câu thêm tối đa 1,5 giây sau end nếu câu sau chưa tới (đọc kịp)
+    if (t <= sents[ans].end + 1.5) return ans;
+    return -1;
+  }
+
+  /* ---------- Hàng đợi dịch: đi trước chỗ đang xem ---------- */
+
+  /** Chọn lô kế tiếp: lô chứa vị trí đang xem trước, rồi phía sau, rồi phía trước.
+   *  doneIds: Set id đã dịch (hoặc đang dịch). Trả mảng câu (tối đa size). */
+  function nextBatch(sents, doneIds, position, size = 40, firstSize = 10) {
+    if (!sents.length) return [];
+    let idx = sents.findIndex((s) => s.end >= position);
+    if (idx < 0) idx = sents.length - 1;
+    const order = [];
+    for (let i = idx; i < sents.length; i++) order.push(i);
+    for (let i = idx - 1; i >= 0; i--) order.push(i);
+    const startI = order.find((i) => !doneIds.has(sents[i].id));
+    if (startI === undefined) return [];
+    // Lô ngay tại chỗ đang xem mà chưa có câu nào xong gần đó → lô nhỏ cho nhanh
+    const nearDone = sents.slice(idx, idx + 3).some((s) => doneIds.has(s.id));
+    const n = !nearDone && startI === idx ? firstSize : size;
+    const batch = [];
+    const forward = startI >= idx;
+    for (let i = startI; forward ? i < sents.length : i >= 0; forward ? i++ : i--) {
+      if (doneIds.has(sents[i].id)) break;
+      batch.push(sents[i]);
+      if (batch.length >= n) break;
+    }
+    return forward ? batch : batch.reverse();
+  }
+
+  /** Số giây đã dịch sẵn phía trước vị trí đang xem. */
+  function bufferAhead(sents, doneIds, position) {
+    let i = sents.findIndex((s) => s.end >= position);
+    if (i < 0) return 0;
+    let last = position;
+    for (; i < sents.length && doneIds.has(sents[i].id); i++) last = sents[i].end;
+    return Math.max(0, last - position);
+  }
+
+  /* ---------- Thuật ngữ, câu lệnh cho model ---------- */
+
+  /** Đọc bảng thuật ngữ dạng chữ: mỗi dòng "gốc" (giữ nguyên) hoặc "gốc = cách dịch". */
+  function parseGlossary(text) {
+    return String(text || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => {
+      const m = l.split(/\s*=\s*/);
+      return { src: m[0], vi: m.slice(1).join('=').trim() };
+    });
+  }
+  function glossaryToText(g) { return g.map((x) => (x.vi ? `${x.src} = ${x.vi}` : x.src)).join('\n'); }
+  function glossaryForPrompt(g) {
+    const keep = g.filter((x) => !x.vi).map((x) => x.src);
+    const map = g.filter((x) => x.vi).map((x) => `${x.src} → ${x.vi}`);
+    let s = '';
+    if (keep.length) s += `Giữ nguyên tiếng Anh, không dịch: ${keep.join(', ')}. `;
+    if (map.length) s += `Dịch cố định: ${map.join('; ')}. `;
+    return s;
+  }
+
+  function fmtTime(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+  }
+  function parseTime(str) {
+    const p = String(str).split(':').map(Number);
+    if (p.some(isNaN)) return null;
+    return p.reduce((a, b) => a * 60 + b, 0);
+  }
+
+  function contextMessages(title, sents) {
+    const text = sents.slice(0, 400).map((s) => s.src).join(' ');
+    return [
+      { role: 'system', content: 'Bạn chuẩn bị dịch phụ đề một video tiếng Anh sang tiếng Việt cho người Việt ít tiếng Anh đang tự học. Đọc lời thoại và trả về DUY NHẤT một JSON: {"chu_de":"...","nguoi_noi":"ai đang nói, vai trò","xung_ho":"cách xưng hô tiếng Việt nên dùng","thuat_ngu":[{"goc":"...","dich_hoac_giu":"..."}]}. thuat_ngu: tối đa 25 từ chuyên ngành trong video; tên riêng, sản phẩm, thuật ngữ công nghệ phổ biến thì giữ nguyên.' },
+      { role: 'user', content: `Tiêu đề: ${title || '(không rõ)'}\nLời thoại:\n${text}` },
+    ];
+  }
+
+  const VI_ONLY = 'Chỉ viết tiếng Việt bằng chữ Latin; tuyệt đối không chèn chữ Trung, Nhật, Hàn.';
+  const CJK = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
+  const CJK_ALL = /[぀-ヿ㐀-鿿가-힯豈-﫿]+/g;
+
+  function translateMessages({ title, ctx, glossary, prev, batch }) {
+    const sys = [
+      'Bạn dịch phụ đề video tiếng Anh sang tiếng Việt cho người ít tiếng Anh đang học. Dịch tự nhiên, dễ hiểu, đúng ngữ cảnh và đúng nghĩa chuyên ngành; câu ngắn gọn để kịp đọc trên phụ đề.',
+      `Video: ${title || '(không rõ)'}.`,
+      ctx ? `Ngữ cảnh: ${JSON.stringify(ctx)}.` : '',
+      glossaryForPrompt(glossary || []),
+      'Phụ đề tự động có thể thiếu dấu câu, viết thường hoặc nghe nhầm vài từ: hiểu theo ngữ cảnh mà dịch.',
+      'Một câu dài có thể bị chia thành nhiều mẩu liên tiếp: mỗi mẩu chỉ dịch đúng phần nghĩa của chính nó, không dồn ý của mẩu sau vào mẩu trước, không lặp lại phần đã dịch ở mẩu bên cạnh; đọc nối các mẩu phải thành câu trôi chảy và đúng nghĩa gốc (giữ đủ các từ chỉ mức độ như "one of" = "một trong những").',
+      'Từ tiếng Anh thông dụng (product, cloud, founder, deploy, niche, software…) phải dịch sang tiếng Việt dễ hiểu; chỉ giữ nguyên tên riêng và các thuật ngữ trong danh sách giữ nguyên.',
+      'Viết hoa chữ đầu mẩu nào bắt đầu một câu mới, thêm dấu câu hợp lý. Bỏ các ký hiệu như ">>", "[Music]" và từ đệm vô nghĩa (um, uh, mhm, mmm).',
+      VI_ONLY,
+      'Dịch từng câu theo id, không gộp, không bỏ câu, không thêm giải thích.',
+      prev && prev.length ? `Vài câu ngay trước (để giữ mạch): ${JSON.stringify(prev)}.` : '',
+      'Trả về DUY NHẤT JSON mảng [{"id": số, "vi": "..."}].',
+    ].filter(Boolean).join(' ');
+    return [
+      { role: 'system', content: sys },
+      { role: 'user', content: JSON.stringify(batch.map((s) => ({ id: s.id, src: s.src }))) },
+    ];
+  }
+
+  function qaMessages({ title, kind, sents, blocks, question, history }) {
+    let body;
+    if (kind === 'page') body = (blocks || []).map((b, i) => `[đoạn ${i + 1}] ${b}`).join('\n');
+    else body = (sents || []).map((s) => `[${fmtTime(s.start)}] ${s.src}`).join('\n');
+    const sys = kind === 'page'
+      ? 'Bạn là trợ lý học tập. Trả lời bằng tiếng Việt, ngắn gọn, dễ hiểu, CHỈ dựa trên nội dung bài viết dưới đây. Dẫn số đoạn dạng [đoạn N] khi trích ý. Nếu bài không nói về điều được hỏi, trả lời đúng câu: "Bài viết không nói về điều này." rồi có thể gợi ý ngắn.'
+      : 'Bạn là trợ lý học tập. Trả lời bằng tiếng Việt, ngắn gọn, dễ hiểu, CHỈ dựa trên lời thoại video dưới đây. Mỗi ý quan trọng kèm mốc thời gian dạng [m:ss] (hoặc [h:mm:ss]) lấy đúng từ lời thoại, đặt ở nơi ý đó được nói. Nếu video không nói về điều được hỏi, trả lời đúng câu: "Video không nói về điều này." rồi có thể gợi ý ngắn. Giữ nguyên thuật ngữ tiếng Anh phổ biến.';
+    const msgs = [{ role: 'system', content: `${sys}\n\nTiêu đề: ${title || ''}\n\n${body}` }];
+    for (const h of (history || []).slice(-6)) msgs.push(h);
+    msgs.push({ role: 'user', content: question });
+    return msgs;
+  }
+
+  function pageMessages({ title, glossary, blocks }) {
+    return [
+      { role: 'system', content: ['Dịch các đoạn văn của một bài viết tiếng Anh sang tiếng Việt tự nhiên, dễ hiểu cho người ít tiếng Anh, đúng ngữ cảnh chuyên ngành.', `Bài: ${title || ''}.`, glossaryForPrompt(glossary || []), 'Giữ nguyên tên riêng, mã, đường link. Dịch từng đoạn theo id, không gộp, không bỏ.', VI_ONLY, 'Trả về DUY NHẤT JSON mảng [{"id": số, "vi": "..."}].'].join(' ') },
+      { role: 'user', content: JSON.stringify(blocks.map((b) => ({ id: b.id, src: b.src }))) },
+    ];
+  }
+
+  /** Lấy JSON từ câu trả lời model (bỏ ```json, chữ thừa). Ném lỗi nếu không có. */
+  function parseJsonLoose(text) {
+    const t = String(text || '').replace(/^```(?:json)?\s*|```\s*$/gm, '').trim();
+    try { return JSON.parse(t); } catch (e) { /* tìm khối JSON */ }
+    const a = t.indexOf('['), o = t.indexOf('{');
+    const start = a >= 0 && (o < 0 || a < o) ? a : o;
+    if (start < 0) throw new Error('Không có JSON trong câu trả lời');
+    const close = t[start] === '[' ? ']' : '}';
+    const end = t.lastIndexOf(close);
+    return JSON.parse(t.slice(start, end + 1));
+  }
+
+  /** Ghép kết quả dịch: trả {map: {id: vi}, missing: [id]}. Bỏ id lạ, bỏ chuỗi rỗng.
+   *  rejectCJK: coi bản dịch lẫn chữ Trung/Nhật/Hàn là thiếu (để dịch lại); không thì bỏ các chữ đó đi. */
+  function mergeTranslations(batch, arr, { rejectCJK = false } = {}) {
+    const want = new Set(batch.map((s) => s.id));
+    const map = {};
+    for (const o of Array.isArray(arr) ? arr : []) {
+      const id = Number(o && o.id);
+      let vi = o && typeof o.vi === 'string' ? o.vi.trim() : '';
+      if (CJK.test(vi)) {
+        if (rejectCJK) continue;
+        vi = vi.replace(CJK_ALL, '').replace(/\s{2,}/g, ' ').trim();
+      }
+      if (want.has(id) && vi) map[id] = vi;
+    }
+    return { map, missing: batch.filter((s) => !(s.id in map)).map((s) => s.id) };
+  }
+
+  function estimateUsd(wordCount, model) {
+    const m = MODELS.find((x) => x.id === model);
+    return m ? wordCount * m.usdPerWord : null;
+  }
+  function countWords(sents) { return sents.reduce((n, s) => n + s.src.split(/\s+/).length, 0); }
+
+  /** Hệ số tốc độ đọc lồng tiếng: độ dài ước tính ÷ thời lượng câu, giới hạn [0.9, 1.6]. */
+  function speechRate(vi, durSec, playbackRate = 1) {
+    const syll = String(vi).split(/\s+/).filter(Boolean).length; // tiếng Việt: mỗi chữ một âm tiết
+    const natural = syll / 4.2; // khoảng 4,2 âm tiết mỗi giây ở tốc độ 1
+    const k = durSec > 0 ? natural / durSec : 1;
+    return Math.min(1.6, Math.max(0.9, k)) * playbackRate;
+  }
+
+  /** Mốc thời gian trong câu trả lời: [m:ss] hoặc [h:mm:ss] → giây. */
+  function extractTimestamps(text) {
+    const out = [];
+    const re = /\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g;
+    let m;
+    while ((m = re.exec(text))) out.push({ raw: m[0], sec: parseTime(m[1]) });
+    return out;
+  }
+
+  const api = {
+    DEFAULT_MODEL, MODELS, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, groupSentences, findAt, nextBatch, bufferAhead,
+    parseGlossary, glossaryToText, glossaryForPrompt, fmtTime, parseTime, contextMessages, translateMessages,
+    qaMessages, pageMessages, parseJsonLoose, mergeTranslations, estimateUsd, countWords, speechRate, extractTimestamps,
+  };
+  root.PhiloCore = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

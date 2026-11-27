@@ -1,0 +1,12 @@
+# Không đưa lên repo công khai
+.env*
+*.env
+fixtures/
+e2e-out/
+*.mp4
+*.wav
+*.mp3
+node_modules/
+__pycache__/
+# Tài liệu nội bộ (spec, đo model, báo cáo kiểm), không đưa lên repo công khai
+docs/

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Philomath</title>
+  <link rel="stylesheet" href="ui.css">
+  <style>
+    body { display: flex; flex-direction: column; height: 100vh; }
+    header { padding: 12px 14px 0; }
+    #title { font-weight: 600; margin: 6px 0 2px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #meta { font-size: 12px; }
+    nav { display: flex; gap: 2px; padding: 8px 14px 0; border-bottom: 1px solid var(--line); }
+    nav button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 10px; color: var(--muted); }
+    nav button.on { color: var(--ink); border-bottom-color: var(--accent); }
+    .pane { flex: 1; overflow: auto; padding: 10px 14px; display: none; }
+    .pane.on { display: block; }
+    .line { display: grid; grid-template-columns: 44px 1fr auto; gap: 6px; padding: 7px 6px; border-radius: 8px; cursor: pointer; }
+    .line:hover { background: var(--accent-soft); }
+    .line.now { background: var(--accent-soft); outline: 1px solid var(--accent); }
+    .t { font-variant-numeric: tabular-nums; color: var(--accent); font-size: 12px; padding-top: 2px; }
+    .en { color: var(--muted); font-size: 12px; }
+    .vi { font-size: 14px; }
+    .save { visibility: hidden; padding: 2px 8px; font-size: 12px; align-self: start; }
+    .line:hover .save { visibility: visible; }
+    .empty { color: var(--muted); padding: 30px 6px; text-align: center; }
+    .tools { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
+    .tools button { font-size: 12px; padding: 5px 9px; }
+    #chat { display: grid; gap: 10px; }
+    .q { justify-self: end; background: var(--accent); color: #fff; padding: 8px 11px; border-radius: 12px 12px 2px 12px; max-width: 88%; }
+    .a { background: var(--card); border: 1px solid var(--line); padding: 10px 12px; border-radius: 12px 12px 12px 2px; white-space: pre-wrap; }
+    .a .ts { color: var(--accent); cursor: pointer; font-weight: 600; text-decoration: underline; }
+    .a .acts { margin-top: 6px; }
+    .a .acts button { font-size: 12px; padding: 3px 8px; }
+    #askbar { display: flex; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--line); }
+    #askbar textarea { min-height: 40px; height: 40px; resize: vertical; font-family: inherit; font-size: 14px; }
+    .note { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+    .note .src { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .note .src a { cursor: pointer; }
+    .note .txt { white-space: pre-wrap; }
+    .note .del { float: right; font-size: 12px; padding: 1px 7px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="../icons/icon32.png" alt=""><span>Philomath</span></div>
+    <div id="title"></div>
+    <div id="meta" class="muted"></div>
+  </header>
+  <nav>
+    <button data-pane="lines" class="on">Lời thoại</button>
+    <button data-pane="qa">Hỏi đáp</button>
+    <button data-pane="notes">Ghi chú</button>
+  </nav>
+  <section id="lines" class="pane on">
+    <div class="tools">
+      <label class="check" style="margin:0"><input type="checkbox" id="follow" checked> Tự cuộn theo video</label>
+      <button id="exportLog" title="Nhật ký độ trễ phụ đề, dạng JSON">Xuất nhật ký độ trễ</button>
+      <button id="redo">Dịch lại</button>
+    </div>
+    <div id="lineList"><div class="empty">Mở video YouTube và bấm nút <b>VI</b> trên trình phát, hoặc bấm "Dịch trang này" trên một bài viết.</div></div>
+  </section>
+  <section id="qa" class="pane">
+    <div id="chat"><div class="empty">Hỏi bằng tiếng Việt về nội dung video hoặc bài viết đang mở. Ví dụ: "Ý chính của phần nói về pricing là gì?"</div></div>
+  </section>
+  <section id="notes" class="pane">
+    <div class="tools">
+      <button id="exportMd">Xuất Markdown</button>
+    </div>
+    <textarea id="ownNote" placeholder="Ghi chú của bạn về video/bài này…" style="min-height:60px"></textarea>
+    <div class="tools"><button id="addNote">Lưu ghi chú</button></div>
+    <div id="noteList"></div>
+  </section>
+  <div id="askbar" hidden>
+    <textarea id="question" placeholder="Hỏi về nội dung… (Enter để gửi)"></textarea>
+    <button id="ask" class="primary" style="flex:0 0 auto">Hỏi</button>
+  </div>
+<script src="lib/core.js"></script>
+<script src="sidepanel.js"></script>
+</body>
+</html>

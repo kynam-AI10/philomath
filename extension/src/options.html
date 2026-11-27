@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Philomath · Cài đặt</title>
+  <link rel="stylesheet" href="ui.css">
+  <style>
+    main { max-width: 720px; margin: 28px auto; padding: 0 16px; }
+    header { margin-bottom: 18px; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><img src="../icons/icon48.png" alt=""><h1>Philomath · Cài đặt</h1></div>
+    <p class="muted">Xem video và đọc bài viết tiếng Anh bằng tiếng Việt. Mọi thứ lưu trong máy bạn; key chỉ gửi tới Kyma.</p>
+  </header>
+
+  <section class="card">
+    <h2>1. Key Kyma</h2>
+    <p class="muted">Lấy key ở <a href="https://kymaapi.com" target="_blank" rel="noopener">kymaapi.com</a>. Nên đặt giới hạn chi tiêu trên Kyma. Dịch 30 phút video tốn khoảng 0,07 USD với model mặc định (đo 27/11/2026).</p>
+    <label for="key">Key</label>
+    <div class="row">
+      <input id="key" type="password" autocomplete="off" placeholder="dán key Kyma vào đây">
+      <button id="test" style="flex:0 0 auto">Kiểm key</button>
+    </div>
+    <div id="keyStatus" class="status"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. Dịch</h2>
+    <label for="model">Model dịch</label>
+    <select id="model"></select>
+    <label for="customModel">Hoặc gõ tên model khác trên Kyma (bỏ trống để dùng ô trên)</label>
+    <input id="customModel" type="text" placeholder="ví dụ claude-haiku-5.5">
+    <label for="glossary">Bảng thuật ngữ</label>
+    <p class="muted">Mỗi dòng một thuật ngữ. Chỉ ghi từ gốc = giữ nguyên tiếng Anh. Ghi <kbd>gốc = cách dịch</kbd> để luôn dịch cố định.</p>
+    <textarea id="glossary"></textarea>
+  </section>
+
+  <section class="card">
+    <h2>3. Hiển thị</h2>
+    <label for="display">Phụ đề</label>
+    <select id="display">
+      <option value="bilingual">Song ngữ (tiếng Anh nhỏ phía trên)</option>
+      <option value="vi">Chỉ tiếng Việt</option>
+    </select>
+    <label for="fontSize">Cỡ chữ phụ đề (px)</label>
+    <input id="fontSize" type="number" min="14" max="60" step="1">
+  </section>
+
+  <section class="card">
+    <h2>4. Lồng tiếng</h2>
+    <label class="check"><input id="dub" type="checkbox"> Bật lồng tiếng Việt khi dịch video</label>
+    <label for="dubSource">Giọng đọc</label>
+    <select id="dubSource">
+      <option value="auto">Giọng có sẵn của trình duyệt (miễn phí, Edge có giọng tiếng Việt)</option>
+      <option value="kyma">Giọng Kyma tiếng Việt (tốn phí: khoảng 2–2,5 USD mỗi giờ video)</option>
+    </select>
+    <p class="muted" id="voiceInfo"></p>
+    <label for="browserVoice">Giọng trình duyệt</label>
+    <select id="browserVoice"><option value="">Tự chọn giọng tiếng Việt tốt nhất</option></select>
+    <label for="duck">Âm lượng tiếng gốc khi lồng tiếng (%)</label>
+    <input id="duck" type="number" min="0" max="100" step="5">
+  </section>
+
+  <div class="row" style="justify-content:flex-start">
+    <button id="save" class="primary" style="flex:0 0 auto">Lưu cài đặt</button>
+    <span id="saveStatus" class="status"></span>
+  </div>
+  <p class="muted" style="margin-top:18px">Philomath mã nguồn mở (MIT). Không có máy chủ riêng, không thu thập dữ liệu.</p>
+</main>
+<script src="lib/core.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

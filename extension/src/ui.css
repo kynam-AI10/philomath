@@ -1,0 +1,39 @@
+/* Philomath — giao diện chung cho popup, cài đặt, side panel */
+:root {
+  --bg: #fbfaf7; --card: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e6e3dc;
+  --accent: #b4540a; --accent-soft: #fdf1e6; --ok: #1f7a4d; --err: #b42318;
+  --radius: 10px; color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #18181a; --card: #222225; --ink: #f2f2f3; --muted: #a2a2a8; --line: #333338; --accent: #f0a35e; --accent-soft: #3a2a1c; --ok: #5cc98f; --err: #ff8a80; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 "Segoe UI", Roboto, system-ui, sans-serif; }
+h1 { font-size: 18px; margin: 0 0 4px; letter-spacing: -.2px; }
+h2 { font-size: 15px; margin: 0 0 8px; }
+p { margin: 0 0 8px; }
+.muted { color: var(--muted); font-size: 13px; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.brand img { width: 22px; height: 22px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
+label { display: block; font-weight: 600; margin: 10px 0 4px; }
+input[type=text], input[type=password], input[type=number], select, textarea {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit;
+}
+textarea { min-height: 150px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row > * { flex: 1; }
+button {
+  font: inherit; font-weight: 600; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--card); color: var(--ink); cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover { filter: brightness(1.05); }
+button:disabled { opacity: .55; cursor: default; }
+.status { font-size: 13px; margin-top: 6px; min-height: 18px; }
+.status.ok { color: var(--ok); } .status.err { color: var(--err); }
+.check { display: flex; gap: 8px; align-items: center; font-weight: 500; margin: 8px 0; }
+.check input { width: auto; }
+a { color: var(--accent); }
+kbd { font-family: ui-monospace, Consolas, monospace; font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }

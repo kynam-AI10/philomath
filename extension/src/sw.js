@@ -1,0 +1,462 @@
+/* Philomath — service worker. Nơi duy nhất gọi Kyma API.
+   Dịch theo hàng đợi đi trước chỗ đang xem, lưu tiến độ sau mỗi lô, hỏi đáp, dịch trang, tính chi phí. */
+importScripts('lib/core.js');
+const C = self.PhiloCore;
+const KYMA_DEFAULT = 'https://kymaapi.com/v1';
+const base = (s) => s.apiBase || KYMA_DEFAULT; // apiBase: chỉ dùng khi kiểm thử với máy chủ giả
+
+const DEFAULTS = {
+  key: '', model: C.DEFAULT_MODEL, fallbackModel: 'gemini-3.7-flash', display: 'bilingual', fontSize: 26,
+  dub: false, dubSource: 'auto', duck: 0.15, kymaVoice: 'minimax-speech-turbo', kymaVoiceId: 'Vietnamese_kindhearted_girl',
+};
+
+/** Câu lỗi dễ hiểu từ thân lỗi Kyma (JSON) */
+function kymaMessage(status, body) {
+  let m = '';
+  try { const j = JSON.parse(body); m = j.error?.message || j.message || ''; } catch (e) { m = String(body || '').slice(0, 120); }
+  if (status === 429) return 'Kyma đang giới hạn số yêu cầu cùng lúc với tài khoản của bạn. Philomath sẽ thử lại sau vài giây.';
+  if (status === 402) return 'Tài khoản Kyma hết tiền hoặc model này cần nạp tiền trước. Nạp thêm ở kymaapi.com.';
+  if (status === 401 || status === 403) return 'Key Kyma không đúng hoặc đã bị khóa. Kiểm lại trong Cài đặt.';
+  if (status >= 500) return 'Máy chủ Kyma đang lỗi tạm thời. Philomath sẽ thử lại.';
+  return `Kyma báo lỗi (${status})${m ? ': ' + m : ''}`;
+}
+
+async function getSettings() {
+  const { settings, glossary } = await chrome.storage.local.get(['settings', 'glossary']);
+  return { ...DEFAULTS, ...(settings || {}), glossary: glossary || C.DEFAULT_GLOSSARY };
+}
+
+chrome.runtime.onInstalled.addListener(async (d) => {
+  chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
+  const { glossary } = await chrome.storage.local.get('glossary');
+  // Bảng thuật ngữ mặc định cũ (giữ nguyên cả từ thông dụng) → thay bằng bảng gọn, nếu người dùng chưa sửa gì
+  const isOldDefault = glossary && glossary.length === C.OLD_DEFAULT_GLOSSARY_V1.length && glossary.every((g, i) => g.src === C.OLD_DEFAULT_GLOSSARY_V1[i] && !g.vi);
+  if (!glossary || isOldDefault) await chrome.storage.local.set({ glossary: C.DEFAULT_GLOSSARY });
+  if (d.reason === 'install') chrome.runtime.openOptionsPage();
+});
+
+/* ---------------- Kyma ---------------- */
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class KymaError extends Error {
+  constructor(msg, status) { super(msg); this.status = status; }
+}
+
+async function kymaChat(s, messages, { model, max_tokens = 12000, json = false } = {}) {
+  if (!s.key) throw new KymaError('Chưa nhập key Kyma. Mở Cài đặt của Philomath để dán key.', 401);
+  const models = [model || s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
+  let lastErr;
+  for (const m of models) {
+    for (const wait of [0, 2000, 5000]) {
+      if (wait) await sleep(wait);
+      try {
+        const r = await fetch(`${base(s)}/chat/completions`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${s.key}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: m, messages, max_tokens, temperature: 0.2 }),
+        });
+        const body = await r.text();
+        if (r.status === 401 || r.status === 403) throw new KymaError('Key Kyma không đúng hoặc đã bị khóa.', r.status);
+        if (r.status === 402) throw new KymaError('Tài khoản Kyma hết tiền. Nạp thêm ở kymaapi.com.', 402);
+        if (r.status === 429 || r.status >= 500) { lastErr = new KymaError(kymaMessage(r.status, body), r.status); continue; }
+        if (!r.ok) throw new KymaError(kymaMessage(r.status, body), r.status);
+        const d = JSON.parse(body);
+        const text = d.choices?.[0]?.message?.content || '';
+        if (!text.trim()) { lastErr = new KymaError('Kyma trả về rỗng', 0); continue; }
+        const cost = Number(d.usage?.cost || 0);
+        await addUsage(cost);
+        return { text, cost, model: m, data: json ? C.parseJsonLoose(text) : null };
+      } catch (e) {
+        if (e instanceof KymaError && [401, 402, 403].includes(e.status)) throw e;
+        lastErr = e;
+      }
+    }
+  }
+  throw lastErr || new KymaError('Không gọi được Kyma', 0);
+}
+
+async function addUsage(usd) {
+  if (!usd) return;
+  const k = 'usage:' + new Date().toISOString().slice(0, 7);
+  const { [k]: u } = await chrome.storage.local.get(k);
+  await chrome.storage.local.set({ [k]: { usd: (u?.usd || 0) + usd, calls: (u?.calls || 0) + 1 } });
+}
+
+/* ---------------- Dịch video: hàng đợi ---------------- */
+
+const jobs = new Map(); // videoId → job
+const recKey = (videoId) => `transcript:yt:${videoId}`;
+
+async function loadRecord(videoId) {
+  const k = recKey(videoId);
+  return (await chrome.storage.local.get(k))[k] || null;
+}
+async function saveRecord(job) {
+  await chrome.storage.local.set({
+    [recKey(job.videoId)]: {
+      videoId: job.videoId, title: job.title, sents: job.sents, vi: job.vi, ctx: job.ctx, model: job.model,
+      cost: job.cost, updatedAt: Date.now(), complete: Object.keys(job.vi).length >= job.sents.length,
+    },
+  });
+}
+
+function notify(job, msg) {
+  if (job.dead) return;
+  for (const tabId of job.tabs) chrome.tabs.sendMessage(tabId, msg).catch(() => job.tabs.delete(tabId));
+  chrome.runtime.sendMessage(msg).catch(() => {});
+}
+
+async function startJob({ videoId, title, sents, position }, tabId) {
+  const s = await getSettings();
+  let job = jobs.get(videoId);
+  if (!job) {
+    const rec = await loadRecord(videoId);
+    job = {
+      videoId, title: title || rec?.title || '', sents: rec?.sents?.length ? rec.sents : sents, vi: rec?.vi || {},
+      ctx: rec?.ctx || null, model: s.model, cost: rec?.cost || 0, position: position || 0, inflight: new Set(),
+      tabs: new Set(), running: 0, stopped: false, error: null, startedAt: Date.now(),
+    };
+    jobs.set(videoId, job);
+  }
+  job.stopped = false;
+  job.position = position ?? job.position;
+  if (tabId) job.tabs.add(tabId);
+  const total = job.sents.length;
+  const done = Object.keys(job.vi).length;
+  notify(job, { type: 'philo:batch', videoId, items: Object.entries(job.vi).map(([id, vi]) => ({ id: Number(id), vi })), done, total, cached: done > 0 });
+  if (done >= total) { notify(job, { type: 'philo:status', videoId, state: 'done', done, total, cost: job.cost }); return { ok: true, cached: true, done, total }; }
+  pump(job);
+  return { ok: true, done, total, sents: job.sents };
+}
+
+function doneOrInflight(job) {
+  const set = new Set(job.inflight);
+  for (const id of Object.keys(job.vi)) set.add(Number(id));
+  return set;
+}
+
+async function ensureContext(job, s) {
+  if (job.ctx || job.ctxPromise || job.ctxTried) return job.ctxPromise;
+  job.ctxTried = true;
+  job.ctxPromise = kymaChat(s, C.contextMessages(job.title, job.sents), { max_tokens: 6000, json: true })
+    .then((r) => { job.ctx = r.data; job.cost += r.cost; })
+    .catch(() => { job.ctx = null; })
+    .finally(() => { job.ctxPromise = null; });
+  return job.ctxPromise;
+}
+
+const CONCURRENCY = 2;
+
+async function pump(job) {
+  const s = await getSettings();
+  // Lô đầu chạy song song với bước rút ngữ cảnh (chỉ dùng bảng thuật ngữ); các lô sau chờ ngữ cảnh.
+  const ctxP = ensureContext(job, s);
+  while (job.running < CONCURRENCY && !job.stopped) {
+    const firstWave = !job.ctx && Object.keys(job.vi).length === 0 && job.inflight.size === 0;
+    if (!firstWave && !job.ctx && ctxP) { await ctxP; if (job.running >= CONCURRENCY || job.stopped) break; }
+    const batch = C.nextBatch(job.sents, doneOrInflight(job), job.position, 40, 10);
+    if (!batch.length) break;
+    batch.forEach((b) => job.inflight.add(b.id));
+    job.running++;
+    runBatch(job, s, batch).finally(() => {
+      job.running--;
+      batch.forEach((b) => job.inflight.delete(b.id));
+      if (!job.stopped) pump(job);
+      const done = Object.keys(job.vi).length;
+      if (done >= job.sents.length && job.running === 0) {
+        notify(job, { type: 'philo:status', videoId: job.videoId, state: 'done', done, total: job.sents.length, cost: job.cost });
+      }
+    });
+  }
+}
+
+async function runBatch(job, s, batch) {
+  let todo = batch;
+  for (let attempt = 0; attempt < 3 && todo.length && !job.stopped; attempt++) {
+    const first = todo[0];
+    const i = job.sents.findIndex((x) => x.id === first.id);
+    const prev = job.sents.slice(Math.max(0, i - 3), i).filter((x) => job.vi[x.id]).map((x) => ({ src: x.src, vi: job.vi[x.id] }));
+    try {
+      const r = await kymaChat(s, C.translateMessages({ title: job.title, ctx: job.ctx, glossary: s.glossary, prev, batch: todo }), { json: true });
+      job.cost += r.cost;
+      const { map, missing } = C.mergeTranslations(todo, r.data, { rejectCJK: attempt < 2 });
+      Object.assign(job.vi, map);
+      const items = Object.entries(map).map(([id, vi]) => ({ id: Number(id), vi }));
+      notify(job, { type: 'philo:batch', videoId: job.videoId, items, done: Object.keys(job.vi).length, total: job.sents.length, cost: job.cost });
+      todo = todo.filter((x) => missing.includes(x.id));
+      job.error = null;
+    } catch (e) {
+      job.error = e.message;
+      notify(job, { type: 'philo:status', videoId: job.videoId, state: 'error', error: e.message });
+      if (e instanceof KymaError && [401, 402, 403].includes(e.status)) { job.stopped = true; break; }
+    }
+  }
+  if (!job.dead) await saveRecord(job); // job đã bị "Dịch lại" xóa thì không ghi đè bản mới
+}
+
+/* ---------------- Dịch trang ---------------- */
+
+const pages = new Map(); // url → {title, src: {id: text}, vi: {id: text}}
+const pageKey = (url) => 'page:' + url.split('#')[0];
+async function savePage(url, p) {
+  const ids = Object.keys(p.src).map(Number).sort((a, b) => a - b);
+  await chrome.storage.local.set({ [pageKey(url)]: { url, title: p.title, blocks: ids.map((i) => p.src[i]), ids, vi: p.vi, updatedAt: Date.now() } });
+}
+async function translatePage({ url, title, blocks }, tabId) {
+  const s = await getSettings();
+  const k = url.split('#')[0];
+  let p = pages.get(k);
+  if (!p) {
+    const cached = (await chrome.storage.local.get(pageKey(url)))[pageKey(url)];
+    p = { title, src: {}, vi: cached?.vi || {} };
+    if (cached?.ids) cached.ids.forEach((id, i) => { p.src[id] = cached.blocks[i]; });
+    pages.set(k, p);
+  }
+  p.title = title || p.title;
+  const send = (items) => chrome.tabs.sendMessage(tabId, { type: 'philo:page-batch', items }).catch(() => {});
+  // So với chữ gốc đã lưu TRƯỚC khi cập nhật: cách tách đoạn đổi (bản cũ) thì bỏ bản dịch cũ của đoạn đó
+  const fresh = (b) => p.vi[b.id] && p.src[b.id] === b.src;
+  const have = blocks.filter(fresh);
+  const todo = blocks.filter((b) => !fresh(b));
+  for (const b of todo) { if (p.src[b.id] !== b.src) delete p.vi[b.id]; p.src[b.id] = b.src; }
+  if (have.length) send(have.map((b) => ({ id: b.id, vi: p.vi[b.id] })));
+  for (let i = 0; i < todo.length; i += 30) {
+    let batch = todo.slice(i, i + 30);
+    try {
+      for (let attempt = 0; attempt < 2 && batch.length; attempt++) {
+        const r = await kymaChat(s, C.pageMessages({ title: p.title, glossary: s.glossary, blocks: batch }), { json: true });
+        const { map, missing } = C.mergeTranslations(batch.map((b) => ({ id: b.id })), r.data, { rejectCJK: attempt === 0 });
+        Object.assign(p.vi, map);
+        send(Object.entries(map).map(([id, v]) => ({ id: Number(id), vi: v })));
+        batch = batch.filter((b) => missing.includes(b.id));
+      }
+      await savePage(url, p);
+    } catch (e) {
+      chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: e.message }).catch(() => {});
+      if (e instanceof KymaError && [401, 402, 403].includes(e.status)) break;
+    }
+  }
+  await savePage(url, p);
+  return { ok: true };
+}
+
+/* ---------------- Hỏi đáp ---------------- */
+
+async function ask({ kind, videoId, url, question, history }) {
+  const s = await getSettings();
+  let args;
+  if (kind === 'page') {
+    const rec = (await chrome.storage.local.get(pageKey(url)))[pageKey(url)];
+    if (!rec) return { ok: false, error: 'Chưa có nội dung trang. Bấm "Dịch trang này" trước.' };
+    args = { kind, title: rec.title, blocks: rec.blocks, question, history };
+  } else if (arguments[0].listenTabId != null && listens.get(arguments[0].listenTabId)) {
+    const j = listens.get(arguments[0].listenTabId);
+    args = { kind: 'video', title: j.title, sents: j.sents, question, history };
+  } else {
+    const rec = jobs.get(videoId) || (await loadRecord(videoId));
+    if (!rec?.sents?.length) return { ok: false, error: 'Chưa có lời thoại. Bấm "Dịch video này" trước.' };
+    args = { kind: 'video', title: rec.title, sents: rec.sents, question, history };
+  }
+  const r = await kymaChat(s, C.qaMessages(args), { max_tokens: 8000 });
+  return { ok: true, answer: r.text.trim(), cost: r.cost };
+}
+
+/* ---------------- Giọng đọc qua Kyma (khi trình duyệt không có giọng Việt) ---------------- */
+
+// Kyma không xếp hàng yêu cầu giọng đọc (quá giới hạn là trả 429 ngay), nên gửi từng câu một.
+let ttsChain = Promise.resolve();
+function ttsKyma(msg) {
+  const run = ttsChain.then(() => ttsOnce(msg), () => ttsOnce(msg));
+  ttsChain = run.catch(() => {});
+  return run;
+}
+async function ttsOnce({ text }) {
+  const s = await getSettings();
+  if (!s.key) return { ok: false, error: 'Chưa nhập key Kyma. Mở Cài đặt để dán key.' };
+  // Máy chủ giọng Turbo lỗi (5xx) thì chuyển sang giọng HD cùng voice_id (cùng nhà MiniMax)
+  const models = [s.kymaVoice, 'minimax-speech-hd'].filter((m, i, a) => m && a.indexOf(m) === i);
+  let last = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const model = last && last.status >= 500 ? models[models.length - 1] : models[0];
+    let r;
+    try {
+      r = await fetch(`${base(s)}/audio/speech`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${s.key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, input: text, voice_id: s.kymaVoiceId, response_format: 'mp3_22050_32' }),
+      });
+    } catch (e) { last = { status: 0, code: 'network', message: String(e.message || e), model }; await sleep(2000); continue; }
+    if (!r.ok) {
+      const body = await r.text();
+      let code = '', message = '';
+      try { const j = JSON.parse(body); code = j.error?.code || ''; message = j.error?.message || ''; } catch (e) { message = body.slice(0, 160); }
+      last = { status: r.status, code, message, model, at: new Date().toISOString() };
+      chrome.storage.local.set({ ttsLastError: last }).catch(() => {}); // để chẩn đoán (không chứa key)
+      if (r.status === 429 || r.status >= 500) { await sleep(Math.min(8, Number(r.headers.get('retry-after') || 3)) * 1000); continue; }
+      return { ok: false, error: 'Giọng đọc Kyma: ' + kymaMessage(r.status, body) };
+    }
+    const buf = new Uint8Array(await r.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    await addUsage(Number(r.headers.get('x-kyma-cost-usd') || 0));
+    return { ok: true, audio: 'data:audio/mpeg;base64,' + btoa(bin) };
+  }
+  const why = !last ? 'không rõ lỗi'
+    : last.status === 429 ? `Kyma báo quá giới hạn số yêu cầu giọng đọc cùng lúc (429${last.code ? ', ' + last.code : ''})`
+    : last.status >= 500 ? `máy chủ giọng đọc của Kyma đang lỗi (mã ${last.status})`
+    : `không kết nối được Kyma (${last.message})`;
+  return { ok: false, busy: true, error: `Giọng đọc Kyma chưa dùng được: ${why}. Philomath tạm dùng giọng của trình duyệt nếu có.` };
+}
+
+/* ---------------- Nghe và dịch tab (video không phụ đề) ---------------- */
+
+const listens = new Map(); // tabId → {title, url, sents, vi, ctx, active, cost, lag}
+
+async function ensureOffscreen() {
+  const has = await chrome.offscreen.hasDocument?.();
+  if (!has) await chrome.offscreen.createDocument({ url: 'src/offscreen.html', reasons: ['USER_MEDIA'], justification: 'Thu âm thanh tab để chép lời và dịch sang tiếng Việt' });
+}
+
+async function listenStart({ tabId, streamId, title, url, testAudioUrl }) {
+  const s = await getSettings();
+  if (!s.key) return { ok: false, error: 'Chưa nhập key Kyma. Mở Cài đặt để dán key.' };
+  await ensureOffscreen();
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/listen-overlay.js'] });
+  } catch (e) { /* trang không cho chèn: vẫn xem được trong khung học */ }
+  listens.set(tabId, { title, url, sents: [], vi: {}, ctx: null, active: true, cost: 0, lag: null, chunks: 0 });
+  const r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'listen-start', tabId, streamId, testAudioUrl: streamId ? undefined : testAudioUrl });
+  if (!r?.ok) { listens.get(tabId).active = false; return { ok: false, error: r?.error || 'Không thu được âm thanh' }; }
+  return { ok: true };
+}
+
+async function listenStop(tabId) {
+  const job = listens.get(tabId);
+  if (job) job.active = false;
+  await chrome.runtime.sendMessage({ target: 'offscreen', type: 'listen-stop', tabId }).catch(() => {});
+  chrome.tabs.sendMessage(tabId, { type: 'philo:listen-stopped' }).catch(() => {});
+  if (![...listens.values()].some((j) => j.active)) chrome.offscreen.closeDocument().catch(() => {});
+  return { ok: true };
+}
+
+async function transcribe(s, b64, mime) {
+  const bin = atob(b64);
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  for (const wait of [0, 2000]) {
+    if (wait) await sleep(wait);
+    const fd = new FormData();
+    fd.append('file', new Blob([buf], { type: mime }), 'chunk.webm');
+    fd.append('model', s.sttModel || 'whisper-v3-turbo');
+    fd.append('language', 'en');
+    fd.append('response_format', 'verbose_json');
+    const r = await fetch(`${base(s)}/audio/transcriptions`, { method: 'POST', headers: { Authorization: `Bearer ${s.key}` }, body: fd });
+    if (r.status === 429 || r.status >= 500) continue;
+    if (!r.ok) throw new KymaError('Chép lời: ' + kymaMessage(r.status, await r.text()), r.status);
+    const d = await r.json();
+    await addUsage(Number(d.usage?.cost || r.headers.get('x-kyma-cost-usd') || 0));
+    return d;
+  }
+  throw new KymaError('Kyma chép lời đang bận', 503);
+}
+
+async function listenChunk(msg) {
+  const job = listens.get(msg.tabId);
+  if (!job || !job.active) return;
+  const s = await getSettings();
+  try {
+    const d = await transcribe(s, msg.b64, msg.mime);
+    const segs = (d.segments && d.segments.length ? d.segments : [{ start: 0, end: msg.durSec, text: d.text || '' }])
+      .map((g) => ({ start: g.start, end: g.end, text: String(g.text || '').trim() }))
+      .filter((g) => g.text && !/^\[.*\]$/.test(g.text) && !/^(you|thank you\.?|\.+)$/i.test(g.text));
+    if (!segs.length) return;
+    const batch = segs.map((g) => ({ id: job.sents.length + 1 + segs.indexOf(g), start: msg.startSec + g.start, end: msg.startSec + g.end, heardAt: msg.capturedAt + g.start * 1000, src: g.text }));
+    job.sents.push(...batch);
+    job.chunks++;
+    // Ngữ cảnh cuốn chiếu: cập nhật sau mỗi 6 đoạn đã nghe
+    if (job.chunks % 6 === 0) {
+      kymaChat(s, C.contextMessages(job.title, job.sents.slice(-80)), { max_tokens: 6000, json: true }).then((r) => { job.ctx = r.data; job.cost += r.cost; }).catch(() => {});
+    }
+    const prev = job.sents.slice(-batch.length - 4, -batch.length).filter((x) => job.vi[x.id]).map((x) => ({ src: x.src, vi: job.vi[x.id] }));
+    const r = await kymaChat(s, C.translateMessages({ title: job.title, ctx: job.ctx, glossary: s.glossary, prev, batch }), { json: true });
+    job.cost += r.cost;
+    const { map } = C.mergeTranslations(batch, r.data);
+    Object.assign(job.vi, map);
+    // Hiện từng câu cách nhau đúng như lúc nói
+    const t0 = batch[0].start;
+    if (!job.active) return;
+    batch.forEach((x) => setTimeout(() => {
+      if (!job.active) return;
+      job.lag = (Date.now() - x.heardAt) / 1000;
+      chrome.tabs.sendMessage(msg.tabId, { type: 'philo:listen-line', src: x.src, vi: job.vi[x.id] || '', lag: job.lag }).catch(() => {});
+    }, Math.max(0, (x.start - t0) * 1000)));
+    chrome.runtime.sendMessage({ type: 'philo:listen-update', tabId: msg.tabId }).catch(() => {});
+  } catch (e) {
+    chrome.tabs.sendMessage(msg.tabId, { type: 'philo:listen-line', src: '', vi: 'Lỗi: ' + e.message, lag: null }).catch(() => {});
+    if (e instanceof KymaError && [401, 402, 403].includes(e.status)) listenStop(msg.tabId);
+  }
+}
+
+/* ---------------- Tin nhắn ---------------- */
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.target === 'offscreen') return; // dành cho trang ẩn
+  const tabId = sender.tab?.id;
+  const run = async () => {
+    switch (msg.type) {
+      case 'philo:start': return startJob(msg, tabId);
+      case 'philo:seek': {
+        const job = jobs.get(msg.videoId);
+        if (!job) return { ok: false, restart: true };
+        job.position = msg.position;
+        if (tabId) job.tabs.add(tabId);
+        pump(job);
+        return { ok: true, done: Object.keys(job.vi).length, total: job.sents.length };
+      }
+      case 'philo:stop': { const job = jobs.get(msg.videoId); if (job) job.stopped = true; return { ok: true }; }
+      case 'philo:record': return { ok: true, rec: jobs.get(msg.videoId) ? { ...(await loadRecord(msg.videoId)), ...pick(jobs.get(msg.videoId)) } : await loadRecord(msg.videoId) };
+      case 'philo:retranslate': {
+        const old = jobs.get(msg.videoId);
+        if (old) { old.stopped = true; old.dead = true; }
+        jobs.delete(msg.videoId);
+        await chrome.storage.local.remove(recKey(msg.videoId));
+        return { ok: true };
+      }
+      case 'philo:ask': return ask(msg);
+      case 'philo:listen-start': return listenStart(msg);
+      case 'philo:listen-stop': return listenStop(msg.tabId);
+      case 'philo:listen-ended': return listenStop(msg.tabId);
+      case 'philo:listen-chunk': listenChunk(msg); return { ok: true };
+      case 'philo:listen-state': {
+        const j = listens.get(msg.tabId);
+        return j ? { ok: true, title: j.title, url: j.url, sents: j.sents, vi: j.vi, cost: j.cost, lag: j.lag, active: j.active } : { ok: false };
+      }
+      case 'philo:page': return translatePage(msg, tabId);
+      case 'philo:tts': return ttsKyma(msg);
+      case 'philo:test-key': {
+        const s = await getSettings();
+        if (msg.key) s.key = msg.key;
+        const r = await kymaChat(s, [{ role: 'user', content: 'Trả lời đúng một chữ: OK' }], { max_tokens: 2000 });
+        return { ok: true, model: r.model, cost: r.cost };
+      }
+      case 'philo:open-options': chrome.runtime.openOptionsPage(); return { ok: true };
+      case 'philo:open-panel': {
+        await chrome.sidePanel.open({ tabId: msg.tabId });
+        return { ok: true };
+      }
+      default: return { ok: false, error: 'unknown' };
+    }
+  };
+  run().then(reply, (e) => reply({ ok: false, error: e.message || String(e) }));
+  return true;
+});
+
+function pick(job) { return { title: job.title, sents: job.sents, vi: job.vi, ctx: job.ctx, cost: job.cost }; }
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  for (const job of jobs.values()) {
+    job.tabs.delete(tabId);
+    if (!job.tabs.size) job.stopped = true;
+  }
+});

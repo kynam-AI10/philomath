@@ -1,0 +1,189 @@
+// Chạy: node --test tests/
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../extension/src/lib/core.js');
+
+// Phụ đề tự động (ASR) kiểu YouTube: mẩu chữ có tOffsetMs, không dấu câu, sự kiện chồng nhau, dòng "\n"
+const asr = { events: [
+  { tStartMs: 0, dDurationMs: 4000, wWinId: 1, segs: [{ utf8: 'so' }, { utf8: ' when', tOffsetMs: 300 }, { utf8: ' we', tOffsetMs: 600 }, { utf8: ' came', tOffsetMs: 900 }, { utf8: ' to', tOffsetMs: 1200 }, { utf8: ' market', tOffsetMs: 1500 }] },
+  { tStartMs: 1900, dDurationMs: 100, aAppend: 1, segs: [{ utf8: '\n' }] },
+  { tStartMs: 2000, dDurationMs: 3000, wWinId: 1, segs: [{ utf8: 'we' }, { utf8: ' were', tOffsetMs: 250 }, { utf8: ' naive', tOffsetMs: 500 }] },
+  { tStartMs: 4200, dDurationMs: 3000, wWinId: 1, segs: [{ utf8: 'mastery' }, { utf8: ' matters', tOffsetMs: 400 }] },
+] };
+// Phụ đề làm tay: mỗi sự kiện một dòng, có dấu câu, câu bị ngắt giữa hai dòng
+const manual = { events: [
+  { tStartMs: 1000, dDurationMs: 2000, segs: [{ utf8: 'Hello everyone, today we talk' }] },
+  { tStartMs: 3000, dDurationMs: 2000, segs: [{ utf8: 'about pricing. It matters a lot!' }] },
+  { tStartMs: 6000, dDurationMs: 1500, segs: [{ utf8: '[Music]' }] },
+] };
+
+test('json3ToWords: ASR có mốc từng từ, bỏ dòng xuống hàng', () => {
+  const w = C.json3ToWords(asr);
+  assert.equal(w[0].w, 'so');
+  assert.equal(w.find((x) => x.w === 'market').t, 1.5);
+  assert.ok(!w.some((x) => x.w === '\n' || x.w === ''));
+  assert.equal(w.length, 11);
+});
+
+test('groupSentences: ASR cắt khi lặng > 0,7 giây', () => {
+  const s = C.groupSentences(C.json3ToWords(asr));
+  assert.ok(s.length >= 2, JSON.stringify(s));
+  assert.equal(s[0].start, 0);
+  assert.ok(s.every((x, i) => x.id === i + 1));
+  assert.ok(s.every((x) => x.end >= x.start));
+});
+
+test('groupSentences: phụ đề tay gộp câu bị ngắt dòng, cắt ở dấu chấm, bỏ [Music]', () => {
+  const s = C.groupSentences(C.json3ToWords(manual));
+  assert.equal(s[0].src, 'Hello everyone, today we talk about pricing.');
+  assert.equal(s[1].src, 'It matters a lot!');
+  assert.ok(!s.some((x) => x.src.includes('[Music]')));
+});
+
+test('groupSentences: câu không dài quá 12 giây', () => {
+  const words = Array.from({ length: 100 }, (_, i) => ({ t: i * 0.3, end: i * 0.3 + 0.3, w: 'word' }));
+  const s = C.groupSentences(words);
+  assert.ok(s.every((x) => x.end - x.start <= 12.5));
+});
+
+test('findAt: tìm câu theo thời gian, giữ thêm 1,5 giây sau câu cuối', () => {
+  const s = [{ id: 1, start: 0, end: 2 }, { id: 2, start: 2, end: 4 }, { id: 3, start: 10, end: 12 }];
+  assert.equal(C.findAt(s, 0.5), 0);
+  assert.equal(C.findAt(s, 2), 1);
+  assert.equal(C.findAt(s, 5), 1);
+  assert.equal(C.findAt(s, 7), -1);
+  assert.equal(C.findAt(s, 11), 2);
+  assert.equal(C.findAt(s, -1), -1);
+});
+
+const sents = Array.from({ length: 200 }, (_, i) => ({ id: i + 1, start: i * 3, end: i * 3 + 3, src: 's' + i }));
+
+test('nextBatch: lô đầu 10 câu tại chỗ đang xem', () => {
+  const b = C.nextBatch(sents, new Set(), 300);
+  assert.equal(b.length, 10);
+  assert.equal(b[0].id, 100);
+});
+
+test('nextBatch: đi tiếp phía sau, rồi mới quay lại phía trước', () => {
+  const done = new Set(Array.from({ length: 101 }, (_, i) => 100 + i)); // 100..200 xong
+  const b = C.nextBatch(sents, done, 300);
+  assert.equal(b[b.length - 1].id, 99); // quay về trước vị trí đang xem
+  assert.ok(b.every((x) => x.id < 100));
+  const done2 = new Set(Array.from({ length: 10 }, (_, i) => 100 + i));
+  const b2 = C.nextBatch(sents, done2, 300);
+  assert.equal(b2[0].id, 110);
+  assert.equal(b2.length, 40);
+});
+
+test('nextBatch: hết việc thì trả rỗng; bufferAhead đếm giây đã dịch phía trước', () => {
+  const all = new Set(sents.map((s) => s.id));
+  assert.deepEqual(C.nextBatch(sents, all, 50), []);
+  const done = new Set(Array.from({ length: 40 }, (_, i) => 100 + i));
+  assert.equal(C.bufferAhead(sents, done, 300), 117); // câu 100 bắt đầu 297s; câu 139 kết thúc 417s
+  assert.equal(C.bufferAhead(sents, new Set(), 300), 0);
+});
+
+test('parseGlossary / glossaryForPrompt', () => {
+  const g = C.parseGlossary('MRR\n# ghi chú\nchurn = tỷ lệ rời bỏ\n\n agent ');
+  assert.deepEqual(g, [{ src: 'MRR', vi: '' }, { src: 'churn', vi: 'tỷ lệ rời bỏ' }, { src: 'agent', vi: '' }]);
+  const p = C.glossaryForPrompt(g);
+  assert.match(p, /Giữ nguyên tiếng Anh, không dịch: MRR, agent/);
+  assert.match(p, /churn → tỷ lệ rời bỏ/);
+  assert.equal(C.glossaryToText(g), 'MRR\nchurn = tỷ lệ rời bỏ\nagent');
+});
+
+test('parseJsonLoose: chịu được ```json và chữ thừa', () => {
+  assert.deepEqual(C.parseJsonLoose('```json\n[{"id":1,"vi":"a"}]\n```'), [{ id: 1, vi: 'a' }]);
+  assert.deepEqual(C.parseJsonLoose('Đây là kết quả: [{"id":2,"vi":"b"}] xong'), [{ id: 2, vi: 'b' }]);
+  assert.deepEqual(C.parseJsonLoose('{"chu_de":"x"}'), { chu_de: 'x' });
+  assert.throws(() => C.parseJsonLoose('không có json'));
+});
+
+test('mergeTranslations: bỏ id lạ, báo id thiếu', () => {
+  const r = C.mergeTranslations([{ id: 1 }, { id: 2 }, { id: 3 }], [{ id: '1', vi: 'một' }, { id: 9, vi: 'lạ' }, { id: 3, vi: '  ' }]);
+  assert.deepEqual(r.map, { 1: 'một' });
+  assert.deepEqual(r.missing, [2, 3]);
+});
+
+test('fmtTime / parseTime / extractTimestamps', () => {
+  assert.equal(C.fmtTime(65), '1:05');
+  assert.equal(C.fmtTime(3725), '1:02:05');
+  assert.equal(C.parseTime('1:02:05'), 3725);
+  assert.deepEqual(C.extractTimestamps('Ý A [1:05], ý B [1:02:05]').map((x) => x.sec), [65, 3725]);
+});
+
+test('speechRate: giới hạn 0,9–1,6 nhân tốc độ phát', () => {
+  assert.equal(C.speechRate('một hai', 10), 0.9);
+  assert.equal(C.speechRate('a '.repeat(100), 2), 1.6);
+  assert.equal(C.speechRate('a '.repeat(100), 2, 1.25), 2);
+});
+
+test('estimateUsd theo số đo 27/11', () => {
+  assert.ok(Math.abs(C.estimateUsd(903, 'gemini-3.5-flash-lite') - 0.0115) < 1e-9);
+  assert.equal(C.estimateUsd(100, 'model-la'), null);
+});
+
+test('translateMessages có ngữ cảnh, thuật ngữ, id', () => {
+  const m = C.translateMessages({ title: 'T', ctx: { chu_de: 'AI' }, glossary: [{ src: 'MRR', vi: '' }], prev: [], batch: [{ id: 5, src: 'Hi' }] });
+  assert.match(m[0].content, /MRR/);
+  assert.match(m[0].content, /"chu_de":"AI"/);
+  assert.deepEqual(JSON.parse(m[1].content), [{ id: 5, src: 'Hi' }]);
+});
+
+// ---- Theo báo cáo kiểm thử 27/11 ----
+const W = (arr, step = 0.35) => arr.map((w, i) => ({ t: i * step, end: i * step + step, w }));
+
+test('">>" (đổi người nói) luôn ngắt câu và không còn trong chữ', () => {
+  const s = C.groupSentences(W('is our provider >> That\'s amazing. >> And now you see'.split(' ')));
+  assert.ok(s.every((x) => !x.src.includes('>>')), JSON.stringify(s));
+  assert.ok(s.some((x) => x.src.startsWith("That's amazing")));
+});
+
+test('không để mẩu đuôi 1–2 từ: "personal / experience." nằm chung câu', () => {
+  const words = W('it comes from a place of genuine interest and deep personal experience.'.split(' '));
+  const s = C.groupSentences(words, { softWords: 9 });
+  assert.equal(s.length, 1, JSON.stringify(s));
+});
+
+test('mẩu < 1 giây, ≤ 3 từ được gộp vào câu bên cạnh; mỗi câu hiện ≥ 1 giây khi còn chỗ', () => {
+  // "right?" chỉ có 0,3 giây trước câu sau → gộp; câu ngắn còn chỗ thì giữ riêng và kéo dài tới 1 giây
+  const words = [...W('so that is the main point of the talk today.'.split(' ')), { t: 4.5, end: 4.7, w: 'right?' }, ...W('next we look at pricing models for startups.'.split(' ')).map((x) => ({ ...x, t: x.t + 4.8, end: x.end + 4.8 }))];
+  const s = C.groupSentences(words);
+  assert.ok(!s.some((x) => x.src === 'right?'), JSON.stringify(s.map((x) => x.src)));
+  assert.ok(s.slice(0, -1).every((x) => x.end - x.start >= 1.0));
+});
+
+test('phụ đề có dấu câu: câu 20 từ không bị chặt giữa chừng', () => {
+  const txt = 'The cloud has been one of the greatest achievements of humanity in my view and it keeps growing every year. Next sentence here.';
+  const s = C.groupSentences(W(txt.split(' '), 0.3));
+  assert.ok(s[0].src.endsWith('every year.'), JSON.stringify(s.map((x) => x.src)));
+});
+
+test('bảng thuật ngữ mặc định không còn từ thông dụng', () => {
+  const keep = C.DEFAULT_GLOSSARY.map((g) => g.src);
+  for (const w of ['product', 'founder', 'deploy', 'cloud', 'niche']) assert.ok(!keep.includes(w), w);
+  assert.ok(keep.includes('MRR') && keep.includes('agent'));
+  assert.match(C.translateMessages({ batch: [{ id: 1, src: 'x' }], glossary: C.DEFAULT_GLOSSARY })[0].content, /dịch sang tiếng Việt dễ hiểu/);
+});
+
+// ---- Theo báo cáo kiểm lại 27/11 chiều ----
+test('câu ngắn sát câu sau: lùi đầu câu sau để câu ngắn hiện đủ 1 giây', () => {
+  // Lời xen của người khác (">>") giữa câu, như 1:09 "Thật tuyệt vời." trong video thật
+  const words = [{ t: 0, end: 0.3, w: ">> That's" }, { t: 0.3, end: 0.6, w: 'amazing.' },
+    ...W('>> is our infrastructure provider for the whole company today.'.split(' ')).map((x) => ({ ...x, t: x.t + 0.75, end: x.end + 0.75 }))];
+  const s = C.groupSentences(words);
+  assert.equal(s[0].src, "That's amazing.");
+  assert.ok(s[0].end - s[0].start >= 1.0, JSON.stringify(s));
+  assert.ok(s[1].start >= 1.0 && s[1].end - s[1].start >= 1.0);
+});
+
+test('mergeTranslations: bản dịch lẫn chữ Trung → coi là thiếu (rejectCJK) hoặc làm sạch', () => {
+  const b = [{ id: 1 }, { id: 2 }];
+  const arr = [{ id: 1, vi: 'bởi các nhà设计 web' }, { id: 2, vi: 'bình thường' }];
+  const r1 = C.mergeTranslations(b, arr, { rejectCJK: true });
+  assert.deepEqual(r1.missing, [1]);
+  const r2 = C.mergeTranslations(b, arr);
+  assert.equal(r2.map[1], 'bởi các nhà web');
+  assert.match(C.pageMessages({ blocks: [{ id: 1, src: 'x' }] })[0].content, /không chèn chữ Trung/);
+  assert.match(C.translateMessages({ batch: [{ id: 1, src: 'x' }] })[0].content, /mmm/);
+});
