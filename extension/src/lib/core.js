@@ -96,7 +96,36 @@
    *  - Phụ đề có dấu câu: ngắt ở dấu câu; câu quá dài mới ngắt ở dấu phẩy hoặc chỗ ngắt hơi.
    *  - Phụ đề không dấu câu: đủ softWords từ thì ngắt ở chỗ ngắt hơi hoặc trước từ nối.
    *  - Không ngắt nếu trong 3 từ tới câu sẽ kết thúc (tránh mẩu đuôi 1–2 từ); mẩu < 1 giây, ≤ 3 từ được gộp vào câu bên cạnh. */
+  // Lời đệm / lời đáp ngắn của người kia lẫn vào phụ đề tự động ("I want Right. people…", "how much Mhm.")
+  const BACK_ALWAYS = /^(?:m+h+m+|mm+|mm-?hmm|uh-?huh|um+|uh+|hmm+|er+m?)[.,!…]*$/i;
+  const BACK_WORD = /^(?:Right|Yeah|Yep|Yes|Okay|OK|Sure|Wow|Exactly|Totally|Absolutely|Cool|Nice|True|Correct)[.!]$/;
+  /** Bỏ lời đệm khỏi danh sách từ (có mốc giờ). "Right." chỉ bỏ khi chen giữa câu đang nói dở. */
+  function dropBackchannel(words) {
+    const out = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      const bare = w.w.replace(/>>/g, '').trim();
+      const prev = out[out.length - 1];
+      const next = words[i + 1];
+      const nextBare = next ? next.w.replace(/>>/g, '').trim() : '';
+      let drop = BACK_ALWAYS.test(bare);
+      if (!drop && BACK_WORD.test(bare)) {
+        const prevOpen = !!prev && !/[.!?]$/.test(prev.w);   // câu trước còn dở
+        const nextCont = !next || /^[a-z]/.test(nextBare);   // câu sau nối tiếp bằng chữ thường, hoặc hết lời
+        drop = prevOpen || nextCont;
+      }
+      if (drop) {
+        // giữ dấu đổi người nói ">>" cho từ kế tiếp
+        if (w.w.includes('>>') && next) words[i + 1] = { ...next, w: '>> ' + next.w };
+        continue;
+      }
+      out.push(w);
+    }
+    return out;
+  }
+
   function groupSentences(words, opt = {}) {
+    words = dropBackchannel(words);
     const ends = words.filter((x) => isEnd(x.w)).length;
     const punct = words.length > 0 && ends / words.length > 0.02;
     const maxGap = opt.maxGap ?? 0.7;
@@ -280,17 +309,30 @@
   const CJK = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
   const CJK_ALL = /[぀-ヿ㐀-鿿가-힯豈-﫿]+/g;
   const VI_MARK = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
-  // Câu tiếng Việt từ 4 chữ trở lên mà không có dấu nào: model trả về chữ không dấu
-  const unaccented = (vi) => (vi.match(/[A-Za-z]{2,}/g) || []).length >= 4 && !VI_MARK.test(vi);
+  // Model trả về chữ không dấu. Câu ngắn (4–7 chữ): không có dấu nào. Đoạn dài hơn: dưới 15% số chữ có dấu
+  // (tiếng Việt bình thường khoảng 60–70%; đoạn nhiều tên riêng tiếng Anh vẫn trên 30%), để một chữ "đ" lẻ không lọt
+  const unaccented = (vi) => {
+    // Chỉ đếm chữ viết thường: tên riêng viết hoa (Paul Graham, Y Combinator…) vốn không có dấu
+    let t = String(vi).normalize('NFC');
+    if (t === t.toUpperCase()) t = t.toLowerCase(); // cả đoạn viết hoa thì vẫn đếm
+    const words = (t.match(/[\p{L}]{2,}/gu) || []).filter((w) => w[0] === w[0].toLowerCase());
+    if (words.length < 4) return false;
+    const marked = words.filter((w) => VI_MARK.test(w)).length;
+    return words.length < 8 ? marked === 0 : marked / words.length < 0.15;
+  };
   // Từ đệm model còn để lại ("Mmm.", "Mhm") — chỉ bỏ khi câu còn chữ khác
   const FILLER = /(^|[\s(…])(?:m{2,}h?m*|mhm+|hmm+|ừm+|uh+m*|um+)[.,!…]*(?=\s|$)/giu;
-  const FILLER_PAREN = /\s*\((?:m{2,}h?m*|mhm+|hmm+|uh+m*|um+)[.,!…]*\)/giu;
-  const stripFillers = (vi) => {
-    const t = vi.replace(FILLER_PAREN, '').replace(FILLER, '$1').replace(/\s{2,}/g, ' ').trim();
+  const FILLER_PAREN = /\s*\((?:m{2,}h?m*|mhm+|hmm+|uh+m*|um+|ừ+m*)[.,!…]*\)/giu;
+  // Chỉ cho phụ đề: lời đáp ngắn của người kia đã dịch, nằm trong ngoặc ("(Đúng vậy.)", "(Host: Ừm.)")
+  const BACK_PAREN = /\s*\((?:[\p{L} ]{0,12}:\s*)?(?:ừ+m*|ờ+|ừ|vâng|dạ|đúng(?: vậy| rồi| thế)?|chắc chắn rồi|chắc chắn|chà|ok|okay)[.,!…]*\)/giu;
+  const stripFillers = (vi, video = false) => {
+    let t = vi.replace(FILLER_PAREN, '');
+    if (video) t = t.replace(BACK_PAREN, '');
+    t = t.replace(FILLER, '$1').replace(/\s{2,}/g, ' ').trim();
     return /[\p{L}\d]/u.test(t) ? t : vi;
   };
-  /** Bỏ từ đệm còn sót trong bản dịch đã lưu (bản cũ). */
-  const cleanVi = (vi) => (typeof vi === 'string' && vi ? stripFillers(vi) : vi);
+  /** Bỏ từ đệm còn sót trong bản dịch phụ đề đã lưu (bản cũ). */
+  const cleanVi = (vi) => (typeof vi === 'string' && vi ? stripFillers(vi, true) : vi);
   /** Bản dịch đã lưu còn dùng được không (bỏ bản lẫn chữ Trung/Nhật/Hàn hoặc mất dấu). */
   const goodVi = (vi) => typeof vi === 'string' && !!vi.trim() && !CJK.test(vi) && !unaccented(vi);
 
@@ -304,6 +346,7 @@
       'Một câu dài có thể bị chia thành nhiều mẩu liên tiếp: mỗi mẩu chỉ dịch đúng phần nghĩa của chính nó, không dồn ý của mẩu sau vào mẩu trước, không lặp lại phần đã dịch ở mẩu bên cạnh; đọc nối các mẩu phải thành câu trôi chảy và đúng nghĩa gốc (giữ đủ các từ chỉ mức độ như "one of" = "một trong những").',
       'Từ tiếng Anh thông dụng (product, cloud, founder, deploy, niche, software…) phải dịch sang tiếng Việt dễ hiểu; chỉ giữ nguyên tên riêng và các thuật ngữ trong danh sách giữ nguyên.',
       'Phần trong ngoặc đơn giữa câu là lời xen ngắn của người khác: dịch và giữ trong ngoặc, đúng vị trí.',
+      'Xưng hô cố định suốt video: người nói xưng "tôi"; gọi người đối diện là "anh" (hoặc "chị" nếu rõ là nữ), gọi khán giả là "bạn". Không dùng "em", không đổi cách xưng hô giữa các câu.',
       'Viết hoa chữ đầu mẩu nào bắt đầu một câu mới, thêm dấu câu hợp lý. Bỏ các ký hiệu như ">>", "[Music]" và từ đệm vô nghĩa (um, uh, mhm, mmm).',
       VI_ONLY,
       'Dịch từng câu theo id, không gộp, không bỏ câu, không thêm giải thích.',
@@ -329,6 +372,18 @@
     return msgs;
   }
 
+  /** Chia các đoạn bài viết thành lô vừa phải: model rẻ hay trả chữ không dấu khi phải viết một lô quá dài. */
+  function pageChunks(blocks, { maxChars = 4000, maxBlocks = 20 } = {}) {
+    const out = [];
+    let cur = [], n = 0;
+    for (const b of blocks) {
+      if (cur.length && (n + b.src.length > maxChars || cur.length >= maxBlocks)) { out.push(cur); cur = []; n = 0; }
+      cur.push(b); n += b.src.length;
+    }
+    if (cur.length) out.push(cur);
+    return out;
+  }
+
   function pageMessages({ title, glossary, blocks }) {
     return [
       { role: 'system', content: ['Dịch các đoạn văn của một bài viết tiếng Anh sang tiếng Việt tự nhiên, dễ hiểu cho người ít tiếng Anh, đúng ngữ cảnh chuyên ngành.', `Bài: ${title || ''}.`, glossaryForPrompt(glossary || []), 'Giữ nguyên tên riêng, mã, đường link. Dịch từng đoạn theo id, không gộp, không bỏ.', VI_ONLY, 'Trả về DUY NHẤT JSON mảng [{"id": số, "vi": "..."}].'].join(' ') },
@@ -351,7 +406,7 @@
   /** Ghép kết quả dịch: trả {map: {id: vi}, missing: [id]}. Bỏ id lạ, bỏ chuỗi rỗng.
    *  strict: coi bản dịch lẫn chữ Trung/Nhật/Hàn hoặc mất hết dấu tiếng Việt là thiếu (để dịch lại);
    *  không strict thì bỏ chữ Trung/Nhật/Hàn đi và nhận bản dịch. (rejectCJK = tên cũ của strict) */
-  function mergeTranslations(batch, arr, { strict = false, rejectCJK = false } = {}) {
+  function mergeTranslations(batch, arr, { strict = false, rejectCJK = false, video = false } = {}) {
     strict = strict || rejectCJK;
     const want = new Set(batch.map((s) => s.id));
     const map = {};
@@ -362,8 +417,8 @@
         if (strict) continue;
         vi = vi.replace(CJK_ALL, '').replace(/\s{2,}/g, ' ').trim();
       }
-      if (strict && unaccented(vi)) continue;
-      if (vi) vi = stripFillers(vi);
+      if (unaccented(vi)) continue; // bản mất dấu không bao giờ nhận, kể cả lần thử cuối
+      if (vi) vi = stripFillers(vi, video);
       if (want.has(id) && vi) map[id] = vi;
     }
     return { map, missing: batch.filter((s) => !(s.id in map)).map((s) => s.id) };
@@ -393,7 +448,7 @@
   }
 
   const api = {
-    DEFAULT_MODEL, MODELS, PROVIDERS, KYMA_SIGNUP_URL, modelsFor, chatModelIds, hasChatKey, chatProviderName, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, groupSentences, findAt, nextBatch, bufferAhead,
+    DEFAULT_MODEL, MODELS, PROVIDERS, KYMA_SIGNUP_URL, modelsFor, chatModelIds, hasChatKey, chatProviderName, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, pageChunks, dropBackchannel, groupSentences, findAt, nextBatch, bufferAhead,
     parseGlossary, glossaryToText, glossaryForPrompt, fmtTime, parseTime, contextMessages, translateMessages,
     qaMessages, pageMessages, parseJsonLoose, mergeTranslations, goodVi, cleanVi, fixTimings, toSrt, estimateUsd, countWords, speechRate, extractTimestamps,
   };

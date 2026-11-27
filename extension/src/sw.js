@@ -84,10 +84,12 @@ async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, 
         const d = JSON.parse(body);
         const text = d.choices?.[0]?.message?.content || '';
         if (!text.trim()) { lastErr = new KymaError(`${c.name} trả về rỗng (model ${m}${d.choices?.[0]?.finish_reason ? ', ' + d.choices[0].finish_reason : ''})`, 0); continue; }
-        const data = json ? C.parseJsonLoose(text) : null; // JSON hỏng → ném lỗi → thử lại
         const cost = Number(d.usage?.cost || 0);
-        await addUsage(cost);
+        await addUsage(cost); // tính phí trước: JSON hỏng vẫn đã tốn tiền
+        const data = json ? C.parseJsonLoose(text) : null; // JSON hỏng → ném lỗi → thử lại
         if (m !== models[0]) noteFallback(models[0], m, lastErr);
+        // Có nhà cung cấp không báo lỗi với tên model lạ mà lặng lẽ trả lời bằng model khác: vẫn ghi lại để báo
+        else if (d.model && !sameModel(m, d.model)) noteFallback(m, d.model, `${c.name} không có model ${m} nên đã trả lời bằng ${d.model}`);
         return { text, cost, model: m, data };
       } catch (e) {
         if (e instanceof KymaError && [401, 402, 403].includes(e.status)) throw e;
@@ -96,6 +98,13 @@ async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, 
     }
   }
   throw lastErr || new KymaError(`Không gọi được ${c.name}`, 0);
+}
+
+// So tên model đã gửi với tên nhà cung cấp trả về (bỏ tiền tố "google/", "models/"; cho phép hậu tố phiên bản)
+function sameModel(a, b) {
+  const n = (x) => String(x).toLowerCase().split('/').pop();
+  const x = n(a), y = n(b);
+  return x === y || y.startsWith(x) || x.startsWith(y);
 }
 
 // Model người dùng chọn bị lỗi nên đã dùng model dự phòng: ghi lại để Cài đặt báo cho người dùng
@@ -120,7 +129,10 @@ async function loadRecord(videoId) {
   const rec = (await chrome.storage.local.get(k))[k] || null;
   // Bản lưu của phiên bản cũ: chỉnh lại mốc giờ (câu ngắn đủ 1 giây) và bỏ từ đệm, không phải dịch lại
   if (rec?.sents?.length) C.fixTimings(rec.sents);
-  if (rec?.vi) for (const id of Object.keys(rec.vi)) rec.vi[id] = C.cleanVi(rec.vi[id]);
+  if (rec?.vi) for (const id of Object.keys(rec.vi)) {
+    rec.vi[id] = C.cleanVi(rec.vi[id]);
+    if (!C.goodVi(rec.vi[id])) { delete rec.vi[id]; rec.complete = false; } // bản lưu mất dấu / lẫn chữ Trung: dịch lại câu đó
+  }
   return rec;
 }
 async function saveRecord(job) {
@@ -151,6 +163,7 @@ async function startJob({ videoId, title, sents, position }, tabId) {
     jobs.set(videoId, job);
   }
   job.stopped = false;
+  job.gaveUp = new Set(); // bật VI lại thì cho các câu từng bỏ cuộc một cơ hội nữa
   job.position = position ?? job.position;
   if (tabId) job.tabs.add(tabId);
   const total = job.sents.length;
@@ -162,7 +175,7 @@ async function startJob({ videoId, title, sents, position }, tabId) {
 }
 
 function doneOrInflight(job) {
-  const set = new Set(job.inflight);
+  const set = new Set([...job.inflight, ...(job.gaveUp || [])]);
   for (const id of Object.keys(job.vi)) set.add(Number(id));
   return set;
 }
@@ -195,7 +208,7 @@ async function pump(job) {
       batch.forEach((b) => job.inflight.delete(b.id));
       if (!job.stopped) pump(job);
       const done = Object.keys(job.vi).length;
-      if (done >= job.sents.length && job.running === 0) {
+      if (done + (job.gaveUp?.size || 0) >= job.sents.length && job.running === 0) {
         notify(job, { type: 'philo:status', videoId: job.videoId, state: 'done', done, total: job.sents.length, cost: job.cost });
       }
     });
@@ -211,7 +224,7 @@ async function runBatch(job, s, batch) {
     try {
       const r = await kymaChat(s, C.translateMessages({ title: job.title, ctx: job.ctx, glossary: s.glossary, prev, batch: todo }), { json: true });
       job.cost += r.cost;
-      const { map, missing } = C.mergeTranslations(todo, r.data, { strict: attempt < 2 });
+      const { map, missing } = C.mergeTranslations(todo, r.data, { strict: attempt < 2, video: true });
       Object.assign(job.vi, map);
       const items = Object.entries(map).map(([id, vi]) => ({ id: Number(id), vi }));
       notify(job, { type: 'philo:batch', videoId: job.videoId, items, done: Object.keys(job.vi).length, total: job.sents.length, cost: job.cost });
@@ -223,6 +236,8 @@ async function runBatch(job, s, batch) {
       if (e instanceof KymaError && [401, 402, 403].includes(e.status)) { job.stopped = true; break; }
     }
   }
+  // Hết 3 lần mà vẫn thiếu (model bỏ câu, trả bản lỗi, hay mạng lỗi): không cho hàng đợi lấy lại mãi, tránh gọi tốn phí không dừng
+  if (todo.length && !job.stopped) { job.gaveUp ||= new Set(); todo.forEach((x) => job.gaveUp.add(x.id)); }
   if (!job.dead) await saveRecord(job); // job đã bị "Dịch lại" xóa thì không ghi đè bản mới
 }
 
@@ -264,18 +279,26 @@ async function translatePage({ url, title, blocks }, tabId) {
   const todo = blocks.filter((b) => !fresh(b));
   for (const b of todo) { if (p.src[b.id] !== b.src) delete p.vi[b.id]; p.src[b.id] = b.src; }
   if (have.length) send(have.map((b) => ({ id: b.id, vi: p.vi[b.id] })));
-  for (let i = 0; i < todo.length; i += 30) {
-    let batch = todo.slice(i, i + 30);
+  let failed = 0;
+  for (const chunk of C.pageChunks(todo)) {
+    let batch = chunk;
     try {
+      // Lần 1 dịch cả lô; đoạn bị thiếu, mất dấu hoặc lẫn chữ Trung thì dịch lại theo nhóm nhỏ 5 đoạn, rồi từng đoạn một
       for (let attempt = 0; attempt < 3 && batch.length; attempt++) {
-        const r = await kymaChat(s, C.pageMessages({ title: p.title, glossary: s.glossary, blocks: batch }), { json: true });
-        // 2 lần đầu: bản lẫn chữ Trung/Nhật/Hàn hoặc mất dấu bị coi là thiếu và gửi dịch lại
-        const { map, missing } = C.mergeTranslations(batch.map((b) => ({ id: b.id })), r.data, { strict: attempt < 2 });
-        if (p.dead) return { ok: false, error: 'stopped' };
-        Object.assign(p.vi, map);
-        send(Object.entries(map).map(([id, v]) => ({ id: Number(id), vi: v })));
-        batch = batch.filter((b) => missing.includes(b.id));
+        const size = [batch.length, 5, 1][attempt];
+        const left = [];
+        for (let j = 0; j < batch.length; j += size) {
+          const group = batch.slice(j, j + size);
+          const r = await kymaChat(s, C.pageMessages({ title: p.title, glossary: s.glossary, blocks: group }), { json: true });
+          const { map, missing } = C.mergeTranslations(group.map((b) => ({ id: b.id })), r.data, { strict: attempt < 2 });
+          if (p.dead) return { ok: false, error: 'stopped' };
+          Object.assign(p.vi, map);
+          send(Object.entries(map).map(([id, v]) => ({ id: Number(id), vi: v })));
+          left.push(...group.filter((b) => missing.includes(b.id)));
+        }
+        batch = left;
       }
+      failed += batch.length;
       await savePage(url, p);
     } catch (e) {
       chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: e.message }).catch(() => {});
@@ -283,6 +306,7 @@ async function translatePage({ url, title, blocks }, tabId) {
     }
   }
   await savePage(url, p);
+  if (failed) chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: `${failed} đoạn chưa dịch được (model trả bản lỗi). Bấm "Dịch lại" hoặc chọn model khác trong Cài đặt.` }).catch(() => {});
   return { ok: true };
 }
 

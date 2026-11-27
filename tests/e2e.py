@@ -88,7 +88,7 @@ class Mock(BaseHTTPRequestHandler):
             stats[key] += 1; stats["translated_ids"] += len(arr) if key == "translate" else 0
             time.sleep(0.8 + 0.02 * len(arr))
             # Bỏ sót câu thứ 3 ở lần gọi đầu để kiểm việc gọi lại phần thiếu
-            out = [{"id": o["id"], "vi": "VI: " + o["src"][:60] + " (đã dịch)"} for i, o in enumerate(arr) if not (key == "translate" and stats["translate"] == 1 and i == 2) and "SKIPME" not in o["src"]]
+            out = [{"id": o["id"], "vi": "VI: " + o["src"][:60] + " (đã dịch sang tiếng Việt có dấu đầy đủ)"} for i, o in enumerate(arr) if not (key == "translate" and stats["translate"] == 1 and i == 2) and "SKIPME" not in o["src"]]
             # Lần đầu gặp đoạn CJKTEST: model lẫn chữ Trung (như "nhà设计 web")
             srcs = {o["id"]: o["src"] for o in arr}
             for o in out:
@@ -385,6 +385,7 @@ with sync_playwright() as pw:
     opts.evaluate("""() => chrome.storage.local.set({'page:https://example.com/pg': {url: 'https://example.com/pg', title: 'x', ids: [1, 2],
         blocks: ['Paragraph 1: the way to get startup ideas is not to try to think of startup ideas, but to look for problems you have yourself, number 1.', 'a quote'],
         vi: {1: 'BẢN CŨ SAI 1 khối gộp nhiều đoạn', 2: 'BẢN CŨ SAI 2'}, updatedAt: 1}})""")
+    p0 = stats["page"]
     pg = ctx.new_page(); pg.goto("https://example.com/pg")
     pg_id = ext_call("async () => (await chrome.tabs.query({url: 'https://example.com/pg'}))[0].id")
     ext_call(PG_INJECT, pg_id)
@@ -396,6 +397,11 @@ with sync_playwright() as pw:
     body0 = pg.evaluate("document.body.innerText")
     check("Bản dịch cũ của trang (tách đoạn kiểu cũ) không bị dùng lại", "BẢN CŨ" not in body0)
     check("Bản dịch mất dấu tiếng Việt được dịch lại", "Ban chat cua" not in body0 and (REAL_KEY or stats["nodau_sent"] == 1))
+    if not REAL_KEY:
+        pg.wait_for_timeout(2500)
+        st = pg.inner_text(".philo-bar-st")
+        check("Đoạn model bỏ sót mãi: dừng sau số lần thử có hạn (không gọi lại không dừng) và báo trên thanh",
+              "chưa dịch được" in st and stats["page"] - p0 <= 6, f"{stats['page'] - p0} lần gọi | {st[:90]}")
     check("Bản dịch lẫn chữ Trung được dịch lại / làm sạch", not re.search(r"[㐀-鿿]", body0) and (REAL_KEY or stats["cjk_sent"] == 1))
     check("Đoạn có chú thích chữ xám: bản Việt không nằm trong thẻ <font color>", pg.evaluate("[...document.querySelectorAll('.philo-vi-block')].every((v) => !v.closest('font[color]'))"))
     check("Bản dịch không nằm trong liên kết", pg.evaluate("[...document.querySelectorAll('.philo-vi-block')].every((v) => !v.closest('a'))"))
@@ -413,7 +419,12 @@ with sync_playwright() as pw:
     before = stats["page"]
     pg.once("dialog", lambda d: d.accept())
     pg.click(".philo-bar [data-a=redo]")
-    pg.wait_for_function("[...document.querySelectorAll('.philo-vi-block')].filter((v) => v.textContent.trim()).length >= 7", timeout=30000)
+    # Chờ lượt dịch lại thật sự gọi model (tránh đọc bản dịch cũ còn trên trang trước khi nút kịp xóa)
+    for _ in range(60):
+        if stats["page"] > before: break
+        pg.wait_for_timeout(500)
+    pg.wait_for_function("[...document.querySelectorAll('.philo-vi-block')].filter((v) => v.offsetParent && v.textContent.trim()).length >= 7", timeout=30000)
+    pg.wait_for_timeout(4000)  # để các lượt thử lại của đoạn bị bỏ sót chạy xong trước ca kế tiếp
     vis = pg.evaluate("[...document.querySelectorAll('.philo-vi-block')].filter((v) => v.offsetParent && v.textContent.trim()).length")
     check("Nút 'Dịch lại' của bài viết: gọi dịch lại và hiện lại bản dịch", stats["page"] > before and vis >= 7, f"{stats['page'] - before} lần gọi, {vis} đoạn hiện")
 

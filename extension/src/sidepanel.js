@@ -121,11 +121,18 @@ chrome.tabs.onUpdated.addListener((id, info) => { if (id === tabId && (info.stat
 setInterval(() => { if (!state || (!state.sents?.length && !state.blocks?.length)) refresh(); }, 3000);
 
 /* ---------- Công cụ ---------- */
-$('exportSrt').onclick = () => {
-  if (!state?.sents?.length) return alert('Chưa có lời thoại. Bấm VI trên video trước.');
-  const srt = C.toSrt(state.sents, state.vi || {});
-  const name = (state.title || state.videoId || 'video').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80).trim();
-  download(`${name} (Philomath song ngữ).srt`, srt, 'application/x-subrip');
+$('exportSrt').onclick = async () => {
+  // Xuất được cả khi VI đang tắt: lấy bản dịch đã lưu của video; tên file ghi model và giờ xuất để không trùng
+  const vid = state?.videoId;
+  const r = vid ? await chrome.runtime.sendMessage({ type: 'philo:record', videoId: vid }).catch(() => null) : null;
+  const rec = r?.rec || null;
+  const src = state?.sents?.length ? state : rec?.sents?.length ? rec : null;
+  if (!src) return alert('Video này chưa được dịch. Bấm VI trên video để dịch trước.');
+  const srt = C.toSrt(src.sents, { ...(rec?.vi || {}), ...(state?.vi || {}) });
+  const name = (src.title || vid || 'video').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').slice(0, 80).trim();
+  const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}h${p2(d.getMinutes())}`;
+  download(`${name} (Philomath song ngữ${rec?.model ? ', ' + rec.model : ''}, ${stamp}).srt`, srt, 'application/x-subrip');
 };
 $('exportLog').onclick = () => {
   if (!state?.log?.length) return alert('Chưa có nhật ký. Xem video một lúc rồi xuất.');

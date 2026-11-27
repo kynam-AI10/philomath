@@ -44,7 +44,7 @@ class Mock(BaseHTTPRequestHandler):
         req = json.loads(raw or b"{}"); sysm = req["messages"][0]["content"]; user = req["messages"][-1]["content"]
         if "Bạn dịch phụ đề video" in sysm:
             stats["translate"] += 1; time.sleep(0.5)
-            content = json.dumps([{"id": o["id"], "vi": "VI: " + o["src"] + " (đã dịch)"} for o in json.loads(user)])
+            content = json.dumps([{"id": o["id"], "vi": "VI: " + o["src"] + " (đã dịch sang tiếng Việt có dấu đầy đủ)"} for o in json.loads(user)])
         elif "chuẩn bị dịch phụ đề" in sysm:
             content = json.dumps({"chu_de": "test"})
         else:

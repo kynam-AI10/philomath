@@ -21,7 +21,7 @@ function fillModels(p, selected) {
   sel.appendChild(g1);
   const more = extra[p].filter((id) => !rec.some((m) => m.id === id));
   if (more.length) {
-    const g2 = document.createElement('optgroup'); g2.label = `Tất cả model của ${C.PROVIDERS[p].name} (${more.length})`;
+    const g2 = document.createElement('optgroup'); g2.label = `Các model khác của ${C.PROVIDERS[p].name} (${more.length})`;
     for (const id of more) { const o = document.createElement('option'); o.value = id; o.textContent = id; g2.appendChild(o); }
     sel.appendChild(g2);
   }
@@ -111,6 +111,15 @@ async function save() {
   };
   const glossary = C.parseGlossary($('glossary').value);
   await chrome.storage.local.set({ settings: s, glossary });
+  // Tên model gõ tay không có trong danh sách của nhà cung cấp: báo ngay, không đợi tới lúc dịch
+  const p = s.provider, m = p === 'gemini' ? s.geminiModel : s.model;
+  const known = [...C.modelsFor(p).map((x) => x.id), ...extra[p]];
+  if (!known.includes(m)) {
+    $('modelNote').textContent = extra[p].length
+      ? `Không thấy model "${m}" trong danh sách của ${C.PROVIDERS[p].name}. Nếu gõ sai tên, Philomath sẽ dùng model mặc định ${C.PROVIDERS[p].defaultModel}.`
+      : `Chưa kiểm được tên model "${m}". Bấm "Kiểm key và tải danh sách model" để xem tên có đúng không.`;
+    $('modelNote').className = 'status err';
+  }
   cur = { ...s };
   $('saveStatus').textContent = 'Đã lưu.';
   $('saveStatus').className = 'status ok';
@@ -134,7 +143,7 @@ $('test').addEventListener('click', async () => {
     fillModels(p, modelOf(p));
   }
   if (r?.ok) {
-    $('keyStatus').textContent = `Key dùng được, model ${r.model} trả lời bình thường.${r.models?.length ? ` Đã tải ${r.models.length} model của ${C.PROVIDERS[p].name} vào ô "Model dịch".` : ''} Nhớ bấm Lưu cài đặt.`;
+    $('keyStatus').textContent = `Key dùng được, model ${r.model} trả lời bình thường.${r.models?.length ? ` Đã tải ${r.models.length} model dịch của ${C.PROVIDERS[p].name} (gồm cả model gợi ý) vào ô "Model dịch".` : ''} Nhớ bấm Lưu cài đặt.`;
     $('keyStatus').className = 'status ok';
   } else {
     $('keyStatus').textContent = r?.error || 'Không kiểm được key.';

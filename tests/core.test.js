@@ -202,7 +202,7 @@ test('mergeTranslations: bản dịch mất dấu → coi là thiếu (strict); 
   assert.equal(r1.map[3], 'Mmm.'); // cả câu chỉ là từ đệm thì giữ, không để trống
   assert.equal(r1.map[4], 'OK Vercel'); // câu ngắn tên riêng không bị coi là mất dấu
   const r2 = C.mergeTranslations(b, arr);
-  assert.equal(r2.missing.length, 0);
+  assert.deepEqual(r2.missing, [1]); // bản mất dấu không bao giờ được nhận, kể cả lần thử cuối
   assert.equal(C.goodVi(arr[0].vi), false);
   assert.equal(C.goodVi('bởi các nhà设计 web'), false);
   assert.equal(C.goodVi('Tôi nghĩ anh là vị khách được mong đợi nhất'), true);
@@ -251,4 +251,39 @@ test('chatModelIds: chỉ giữ model chữ; Google bỏ tiền tố models/; ha
 test('bỏ từ đệm trong ngoặc: "(Mhm)" giữa câu', () => {
   assert.equal(C.cleanVi('Và giờ anh đã thấy điều đó (Mhm) góp phần tạo nên tương lai.'), 'Và giờ anh đã thấy điều đó góp phần tạo nên tương lai.');
   assert.equal(C.cleanVi('Vercel (Thật tuyệt vời.) là nhà cung cấp'), 'Vercel (Thật tuyệt vời.) là nhà cung cấp');
+});
+
+test('mất dấu ở đoạn dài: vài chữ có dấu lẻ vẫn bị bắt; đoạn nhiều tên riêng tiếng Anh không bị bắt nhầm', () => {
+  const lossy = 'Cach de co y tuong startup khong phai la co gang suy nghi ve cac y tuong startup. Do la mot cong thức te hai, ban se nghi ra nhung y tuong nghe hop ly nhung that ra khong ai can.';
+  assert.equal(C.goodVi(lossy), false);
+  assert.equal(C.goodVi('Vercel, Next.js, AWS, Google Cloud và Microsoft Azure là các nền tảng mà nhiều startup dùng.'), true);
+  assert.equal(C.goodVi('Paul Graham, Y Combinator, Viaweb, Hacker News'), true);
+  const chunks = C.pageChunks([{ id: 1, src: 'a'.repeat(3000) }, { id: 2, src: 'b'.repeat(1500) }, { id: 3, src: 'c'.repeat(100) }]);
+  assert.deepEqual(chunks.map((c) => c.map((b) => b.id)), [[1], [2, 3]]);
+  assert.equal(C.pageChunks(Array.from({ length: 45 }, (_, i) => ({ id: i, src: 'x' }))).length, 3);
+});
+
+test('lời đệm của người kia lẫn trong phụ đề tự động bị bỏ trước khi dịch; lời đáp mở đầu câu mới vẫn giữ', () => {
+  const mk = (t) => t.split(' ').map((w, i) => ({ w, t: i * 0.3, end: i * 0.3 + 0.25 }));
+  const out = (t) => C.dropBackchannel(mk(t)).map((x) => x.w).join(' ');
+  assert.equal(out('I want Right. people to write'), 'I want people to write');
+  assert.equal(out('how much Mhm. that has made'), 'how much that has made');
+  assert.equal(out('Tradeoffs, too. Um Sometimes'), 'Tradeoffs, too. Sometimes');
+  assert.equal(out('go after. Right. Every day'), 'go after. Right. Every day');
+  assert.equal(out('Right? Because'), 'Right? Because');
+  assert.equal(out('She turned right. then'), 'She turned right. then');
+  assert.equal(C.cleanVi('Và giờ bạn đã thấy điều đó (Ừm.)'), 'Và giờ bạn đã thấy điều đó');
+  assert.equal(C.cleanVi('(Đúng vậy.) Mỗi ngày bạn'), 'Mỗi ngày bạn');
+  assert.equal(C.cleanVi('Thật thú vị. (Host: Đúng.)'), 'Thật thú vị.');
+  assert.equal(C.cleanVi('Vercel (Tuyệt thật.) mới là'), 'Vercel (Tuyệt thật.) mới là');
+  assert.match(C.translateMessages({ batch: [{ id: 1, src: 'x' }] })[0].content, /Không dùng "em"/);
+});
+
+test('mất dấu: đoạn viết hoa toàn bộ và chữ dạng tách dấu (NFD); bài viết giữ lời trong ngoặc có nghĩa', () => {
+  assert.equal(C.goodVi('CACH DE CO Y TUONG STARTUP KHONG PHAI LA CO GANG SUY NGHI VE CAC Y TUONG'), false);
+  assert.equal(C.goodVi('Cách để có ý tưởng khởi nghiệp không phải là cố gắng nghĩ ra ý tưởng'.normalize('NFD')), true);
+  const r = C.mergeTranslations([{ id: 1 }], [{ id: 1, vi: 'Câu trả lời là (đúng vậy) không có cách nào khác.' }]);
+  assert.equal(r.map[1], 'Câu trả lời là (đúng vậy) không có cách nào khác.');
+  const v = C.mergeTranslations([{ id: 1 }], [{ id: 1, vi: 'Thật thú vị. (Đúng vậy.)' }], { video: true });
+  assert.equal(v.map[1], 'Thật thú vị.');
 });
