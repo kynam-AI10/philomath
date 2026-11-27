@@ -19,7 +19,9 @@ function kymaMessage(status, body, name = 'Kyma', model = '') {
   if (status === 429) return name === 'Kyma' ? 'Kyma đang giới hạn số yêu cầu cùng lúc với tài khoản của bạn. Philomath sẽ thử lại sau vài giây.'
     : 'Google Gemini báo quá giới hạn số lần gọi của gói miễn phí. Philomath sẽ thử lại; nếu lặp lại, chờ một phút hoặc dùng Kyma.';
   if (status === 402) return 'Tài khoản Kyma hết tiền hoặc model này cần nạp tiền trước. Nạp thêm ở kymaapi.com.';
-  if (status === 401 || status === 403) return `Key ${name} không đúng hoặc đã bị khóa. Kiểm lại trong Cài đặt.`;
+  if ((status === 400 || status === 403) && name !== 'Kyma' && /free tier|billing|quota tier/i.test(m))
+    return 'Dự án Google của key này không có gói miễn phí Gemini. Tạo key ở dự án khác (hoặc tài khoản Google khác) trong Google AI Studio, bật thanh toán, hoặc dùng Kyma.';
+  if (status === 401 || status === 403) return `Key ${name} không đúng hoặc đã bị khóa. Kiểm lại trong Cài đặt.${name !== 'Kyma' && m ? ' Google báo: ' + m.slice(0, 160) : ''}`;
   if (status === 404 || /not.?found|does not exist|unknown model|invalid model/i.test(m)) return `${name} không có model này${mm}. Chọn model khác trong Cài đặt.`;
   if (status >= 500) return `Máy chủ ${name} đang lỗi tạm thời${mm}. Philomath sẽ thử lại.`;
   return `${name} báo lỗi (${status})${mm}${m ? ': ' + m : ''}`;

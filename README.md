@@ -40,7 +40,7 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 
 ## Chi phí
 
-Bạn trả thẳng cho Kyma theo mức dùng, hoặc dùng key Google Gemini miễn phí. Philomath không thu gì và không có máy chủ riêng.
+Bạn trả thẳng cho Kyma theo mức dùng, hoặc dùng key Google Gemini (có gói miễn phí, tùy tài khoản Google). Philomath không thu gì và không có máy chủ riêng.
 
 | Việc | Model mặc định `gemini-3.5-flash-lite` |
 |---|---|

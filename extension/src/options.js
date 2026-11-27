@@ -29,7 +29,7 @@ function fillModels(p, selected) {
   if (all.includes(selected)) { sel.value = selected; $('customModel').value = ''; }
   else { sel.value = C.PROVIDERS[p].defaultModel; $('customModel').value = selected && selected !== C.PROVIDERS[p].defaultModel ? selected : ''; }
   $('modelNote').textContent = p === 'gemini'
-    ? 'Model của Google, dùng key Gemini miễn phí. Philomath không tính được phí cho Gemini.'
+    ? 'Model của Google, dùng key Gemini của bạn. Philomath không tính được phí cho Gemini.'
     : 'Model rẻ dịch đủ tốt cho phụ đề. Model chọn bị lỗi thì Philomath tự dùng model mặc định để vẫn dịch được, và báo ở đây.';
 }
 
