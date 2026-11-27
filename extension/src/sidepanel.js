@@ -121,6 +121,12 @@ chrome.tabs.onUpdated.addListener((id, info) => { if (id === tabId && (info.stat
 setInterval(() => { if (!state || (!state.sents?.length && !state.blocks?.length)) refresh(); }, 3000);
 
 /* ---------- Công cụ ---------- */
+$('exportSrt').onclick = () => {
+  if (!state?.sents?.length) return alert('Chưa có lời thoại. Bấm VI trên video trước.');
+  const srt = C.toSrt(state.sents, state.vi || {});
+  const name = (state.title || state.videoId || 'video').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80).trim();
+  download(`${name} (Philomath song ngữ).srt`, srt, 'application/x-subrip');
+};
 $('exportLog').onclick = () => {
   if (!state?.log?.length) return alert('Chưa có nhật ký. Xem video một lúc rồi xuất.');
   const lat = state.log.filter((x) => !x.sau_tua).map((x) => x.latency);

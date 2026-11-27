@@ -230,3 +230,8 @@ test('lời xen ngắn của người khác giữa câu đang nói dở: nối t
   const s2 = C.groupSentences(W(">> We use Vercel today. >> That's amazing. >> is our provider".split(' ')));
   assert.ok(s2.some((x) => x.src === "That's amazing."), JSON.stringify(s2));
 });
+
+test('toSrt: phụ đề song ngữ, mốc giờ đúng định dạng SRT, câu chưa dịch chỉ có tiếng Anh', () => {
+  const srt = C.toSrt([{ id: 1, start: 0.5, end: 2.25, src: 'Hello there.' }, { id: 2, start: 3661.007, end: 3662, src: 'Not yet.' }], { 1: 'Xin chào.' });
+  assert.equal(srt, '1\n00:00:00,500 --> 00:00:02,250\nXin chào.\nHello there.\n\n2\n01:01:01,007 --> 01:01:02,000\nNot yet.\n');
+});

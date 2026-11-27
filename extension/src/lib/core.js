@@ -151,6 +151,16 @@
     return sents;
   }
 
+  /** Phụ đề song ngữ dạng SRT: mỗi câu một khối, tiếng Việt trên, tiếng Anh dưới (câu chưa dịch chỉ có tiếng Anh). */
+  function toSrt(sents, vi) {
+    const ts = (t) => {
+      const ms = Math.max(0, Math.round(t * 1000));
+      const p = (n, w = 2) => String(n).padStart(w, '0');
+      return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+    };
+    return sents.map((s, i) => [String(i + 1), `${ts(s.start)} --> ${ts(Math.max(s.end, s.start + 0.3))}`, ...(vi[s.id] ? [vi[s.id]] : []), s.src].join('\n')).join('\n\n') + '\n';
+  }
+
   function round2(x) { return Math.round(x * 100) / 100; }
 
   /** Tìm câu đang phát tại thời điểm t (tìm nhị phân). Trả chỉ số hoặc -1. */
@@ -357,7 +367,7 @@
   const api = {
     DEFAULT_MODEL, MODELS, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, groupSentences, findAt, nextBatch, bufferAhead,
     parseGlossary, glossaryToText, glossaryForPrompt, fmtTime, parseTime, contextMessages, translateMessages,
-    qaMessages, pageMessages, parseJsonLoose, mergeTranslations, goodVi, cleanVi, fixTimings, estimateUsd, countWords, speechRate, extractTimestamps,
+    qaMessages, pageMessages, parseJsonLoose, mergeTranslations, goodVi, cleanVi, fixTimings, toSrt, estimateUsd, countWords, speechRate, extractTimestamps,
   };
   root.PhiloCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

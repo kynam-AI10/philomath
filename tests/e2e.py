@@ -239,6 +239,12 @@ with sync_playwright() as pw:
     sp.wait_for_selector("#lineList .line", timeout=10000)
     n_lines = sp.locator("#lineList .line").count()
     check("Side panel: lời thoại song ngữ đủ câu", n_lines == len(st["sents"]), f"{n_lines} dòng")
+    with sp.expect_download() as dl:
+        sp.click("#exportSrt")
+    srt_path = OUT / "xuat-phu-de.srt"; dl.value.save_as(str(srt_path))
+    srt = srt_path.read_text(encoding="utf-8")
+    check("Xuất phụ đề: file .srt song ngữ đủ câu", dl.value.suggested_filename.endswith(".srt") and srt.count(" --> ") == len(st["sents"]) and "VI: " in srt,
+          f"{dl.value.suggested_filename}, {srt.count(' --> ')} khối")
     sp.locator("#lineList .line").nth(3).click()
     page.wait_for_timeout(800)
     cur = page.evaluate("document.querySelector('video').currentTime")
