@@ -1,7 +1,7 @@
 <p align="center"><img src="extension/icons/icon128.png" width="72" alt="Philomath"></p>
 
 <h1 align="center">Philomath</h1>
-<p align="center"><b>Học từ video và bài viết tiếng Anh bằng tiếng Việt.</b><br>Phụ đề dịch theo ngữ cảnh, đúng thuật ngữ, hiện đúng lúc người nói. Có lồng tiếng, hỏi đáp và ghi chú.</p>
+<p align="center"><b>Học từ video và bài viết tiếng Anh bằng tiếng Việt.</b><br>Phụ đề dịch theo ngữ cảnh, đúng thuật ngữ, hiện đúng lúc người nói. Có hỏi đáp, ghi chú và lồng tiếng (thử nghiệm).</p>
 
 ---
 
@@ -19,7 +19,7 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 | | |
 |---|---|
 | 🎬 **Phụ đề Việt trên YouTube** | Bấm nút **VI** trên trình phát. Song ngữ hoặc chỉ tiếng Việt, chỉnh cỡ chữ được |
-| 🔊 **Lồng tiếng Việt** | Tiếng gốc nhỏ lại, giọng Việt đọc theo từng câu. Tạm dừng, tua, đổi tốc độ đều theo kịp |
+| 🔊 **Lồng tiếng Việt** (thử nghiệm) | Tiếng gốc nhỏ lại, giọng Việt đọc theo từng câu. Tạm dừng, tua, đổi tốc độ đều theo kịp |
 | 💬 **Hỏi đáp** | Hỏi bằng tiếng Việt về nội dung. Câu trả lời có mốc thời gian, bấm vào là nhảy tới đoạn đó |
 | 📝 **Ghi chú** | Lưu câu thoại hay câu trả lời bằng một bấm, xuất ra Markdown |
 | 📄 **Dịch bài viết** | Song ngữ từng đoạn ngay trên trang, phần đang đọc được dịch trước |
@@ -35,7 +35,7 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 4. Mở một video YouTube tiếng Anh có phụ đề (CC), bấm nút **VI** ở góc dưới bên phải trình phát.
 5. Muốn hỏi đáp và ghi chú: bấm biểu tượng Philomath trên thanh công cụ, chọn **Mở khung học**.
 
-> **Muốn lồng tiếng miễn phí, hãy dùng Microsoft Edge.** Edge có sẵn giọng tiếng Việt tự nhiên (HoaiMy, NamMinh). Chrome thường không có giọng Việt, khi đó Philomath dùng giọng của Kyma (tốn phí).
+> **Muốn lồng tiếng miễn phí, hãy dùng Microsoft Edge.** Edge có sẵn giọng tiếng Việt tự nhiên (HoaiMy, NamMinh). Chrome thường không có giọng Việt, khi đó Philomath dùng giọng của Kyma (tốn phí). Lồng tiếng đang hoàn thiện: giọng trình duyệt có thể đọc chưa đủ câu, giọng Kyma có lúc không phát.
 
 ## Chi phí
 

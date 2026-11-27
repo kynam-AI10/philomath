@@ -220,3 +220,13 @@ test('fixTimings: bản lưu cũ có câu xen ngắn 0,75 giây được chỉnh
   assert.ok(s[2].end - s[2].start >= 1.0);
   assert.ok(s[0].end <= s[1].start && s[1].end <= s[2].start);
 });
+
+test('lời xen ngắn của người khác giữa câu đang nói dở: nối thành một dòng, lời xen trong ngoặc (1:07–1:10)', () => {
+  const s = C.groupSentences(W(">> When I come back, Vercel >> That's amazing. >> is our infrastructure provider. >> And now you see it".split(' ')));
+  const line = s.find((x) => x.src.includes('Vercel'));
+  assert.equal(line.src, "When I come back, Vercel (That's amazing.) is our infrastructure provider.", JSON.stringify(s));
+  assert.ok(!s.some((x) => x.src === "That's amazing."));
+  // Câu trước đã xong (có dấu chấm) hoặc câu sau viết hoa thì không nối
+  const s2 = C.groupSentences(W(">> We use Vercel today. >> That's amazing. >> is our provider".split(' ')));
+  assert.ok(s2.some((x) => x.src === "That's amazing."), JSON.stringify(s2));
+});

@@ -120,7 +120,16 @@
       const room = (next ? next.start : Infinity) - x.start;
       const short = nw <= 3 && room < 0.8;
       const fits = (y) => y.src.split(/\s+/).length + nw <= maxWords + 4;
-      if (short && prev && prev.spk === x.spk && x.start - prev.end < 0.8 && fits(prev)) {
+      // Lời xen ngắn của người khác chen giữa một câu đang nói dở ("Vercel >> That's amazing. >> is our…"):
+      // nối hai nửa câu thành một dòng, lời xen để trong ngoặc
+      const cut = prev && next && nw <= 3 && prev.spk !== x.spk && next.spk !== x.spk
+        && !isEnd(prev.src.split(/\s+/).pop()) && /^[a-z]/.test(next.src)
+        && x.start - prev.end < 0.8 && next.start - x.end < 0.8
+        && prev.src.split(/\s+/).length + nw + next.src.split(/\s+/).length <= maxWords + 4;
+      if (cut) {
+        prev.src = `${prev.src} (${x.src}) ${next.src}`; prev.end = next.end; prev.spk = next.spk;
+        i++;
+      } else if (short && prev && prev.spk === x.spk && x.start - prev.end < 0.8 && fits(prev)) {
         prev.src = `${prev.src} ${x.src}`; prev.end = x.end;
       } else if (short && next && next.spk === x.spk && next.start - x.end < 0.8 && fits(next)) {
         next.src = `${x.src} ${next.src}`; next.start = x.start;
@@ -256,6 +265,7 @@
       'Phụ đề tự động có thể thiếu dấu câu, viết thường hoặc nghe nhầm vài từ: hiểu theo ngữ cảnh mà dịch.',
       'Một câu dài có thể bị chia thành nhiều mẩu liên tiếp: mỗi mẩu chỉ dịch đúng phần nghĩa của chính nó, không dồn ý của mẩu sau vào mẩu trước, không lặp lại phần đã dịch ở mẩu bên cạnh; đọc nối các mẩu phải thành câu trôi chảy và đúng nghĩa gốc (giữ đủ các từ chỉ mức độ như "one of" = "một trong những").',
       'Từ tiếng Anh thông dụng (product, cloud, founder, deploy, niche, software…) phải dịch sang tiếng Việt dễ hiểu; chỉ giữ nguyên tên riêng và các thuật ngữ trong danh sách giữ nguyên.',
+      'Phần trong ngoặc đơn giữa câu là lời xen ngắn của người khác: dịch và giữ trong ngoặc, đúng vị trí.',
       'Viết hoa chữ đầu mẩu nào bắt đầu một câu mới, thêm dấu câu hợp lý. Bỏ các ký hiệu như ">>", "[Music]" và từ đệm vô nghĩa (um, uh, mhm, mmm).',
       VI_ONLY,
       'Dịch từng câu theo id, không gộp, không bỏ câu, không thêm giải thích.',
