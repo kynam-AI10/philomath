@@ -1,27 +1,80 @@
 const C = globalThis.PhiloCore;
 const $ = (id) => document.getElementById(id);
-const DEF = { key: '', model: C.DEFAULT_MODEL, display: 'bilingual', fontSize: 26, dub: false, dubSource: 'auto', duck: 0.15 };
+const DEF = { provider: 'kyma', key: '', model: C.DEFAULT_MODEL, geminiKey: '', geminiModel: C.PROVIDERS.gemini.defaultModel,
+  display: 'bilingual', fontSize: 26, dub: false, dubSource: 'auto', duck: 0.15 };
 
-for (const m of C.MODELS) {
-  const o = document.createElement('option');
-  o.value = m.id; o.textContent = `${m.id} · ${m.label}`;
-  $('model').appendChild(o);
+$('kymaSignup').href = C.KYMA_SIGNUP_URL;
+$('geminiSignup').href = C.PROVIDERS.gemini.signupUrl;
+
+let cur = { ...DEF };          // cài đặt đang sửa (chưa lưu)
+const extra = { kyma: [], gemini: [] }; // model tải về từ nhà cung cấp sau "Kiểm key"
+const provider = () => document.querySelector('input[name=provider]:checked')?.value || 'kyma';
+const modelOf = (p) => (p === 'gemini' ? cur.geminiModel : cur.model);
+
+/** Đổ danh sách model của nhà cung cấp p vào ô chọn: model gợi ý trước, rồi toàn bộ model tải về. */
+function fillModels(p, selected) {
+  const sel = $('model');
+  sel.innerHTML = '';
+  const rec = C.modelsFor(p);
+  const g1 = document.createElement('optgroup'); g1.label = 'Gợi ý cho dịch phụ đề';
+  for (const m of rec) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.label; g1.appendChild(o); }
+  sel.appendChild(g1);
+  const more = extra[p].filter((id) => !rec.some((m) => m.id === id));
+  if (more.length) {
+    const g2 = document.createElement('optgroup'); g2.label = `Tất cả model của ${C.PROVIDERS[p].name} (${more.length})`;
+    for (const id of more) { const o = document.createElement('option'); o.value = id; o.textContent = id; g2.appendChild(o); }
+    sel.appendChild(g2);
+  }
+  const all = [...rec.map((m) => m.id), ...more];
+  if (all.includes(selected)) { sel.value = selected; $('customModel').value = ''; }
+  else { sel.value = C.PROVIDERS[p].defaultModel; $('customModel').value = selected && selected !== C.PROVIDERS[p].defaultModel ? selected : ''; }
+  $('modelNote').textContent = p === 'gemini'
+    ? 'Model của Google, dùng key Gemini miễn phí. Philomath không tính được phí cho Gemini.'
+    : 'Model rẻ dịch đủ tốt cho phụ đề. Model chọn bị lỗi thì Philomath tự dùng model mặc định để vẫn dịch được, và báo ở đây.';
 }
 
+function showProvider(p) {
+  $('pv-kyma').hidden = p !== 'kyma';
+  $('pv-gemini').hidden = p !== 'gemini';
+  fillModels(p, modelOf(p));
+}
+
+/** Ghi model đang chọn trên màn hình vào cur (để đổi qua lại nhà cung cấp không mất lựa chọn). */
+function keepModel(p) {
+  const m = $('customModel').value.trim() || $('model').value;
+  if (p === 'gemini') cur.geminiModel = m; else cur.model = m;
+}
+
+let shown = 'kyma';
+document.querySelectorAll('input[name=provider]').forEach((r) => r.addEventListener('change', () => {
+  keepModel(shown);
+  shown = provider();
+  showProvider(shown);
+  $('keyStatus').textContent = '';
+}));
+
 async function load() {
-  const { settings, glossary } = await chrome.storage.local.get(['settings', 'glossary']);
-  const s = { ...DEF, ...(settings || {}) };
-  $('key').value = s.key;
-  if (C.MODELS.some((m) => m.id === s.model)) { $('model').value = s.model; $('customModel').value = ''; }
-  else { $('model').value = C.DEFAULT_MODEL; $('customModel').value = s.model; }
+  const { settings, glossary, modelFallback, modelLists } = await chrome.storage.local.get(['settings', 'glossary', 'modelFallback', 'modelLists']);
+  cur = { ...DEF, ...(settings || {}) };
+  Object.assign(extra, modelLists || {});
+  $('key').value = cur.key;
+  $('geminiKey').value = cur.geminiKey || '';
+  shown = cur.provider === 'gemini' ? 'gemini' : 'kyma';
+  document.querySelector(`input[name=provider][value=${shown}]`).checked = true;
+  showProvider(shown);
   $('glossary').value = C.glossaryToText(glossary || C.DEFAULT_GLOSSARY);
-  $('display').value = s.display;
-  $('fontSize').value = s.fontSize;
-  $('dub').checked = !!s.dub;
-  $('dubSource').value = s.dubSource === 'kyma' ? 'kyma' : 'auto';
-  $('duck').value = Math.round((s.duck ?? 0.15) * 100);
-  savedVoice = s.browserVoice || '';
+  $('display').value = cur.display;
+  $('fontSize').value = cur.fontSize;
+  $('dub').checked = !!cur.dub;
+  $('dubSource').value = cur.dubSource === 'kyma' ? 'kyma' : 'auto';
+  $('duck').value = Math.round((cur.duck ?? 0.15) * 100);
+  savedVoice = cur.browserVoice || '';
   voices();
+  // Model đã chọn từng lỗi và Philomath phải dùng model dự phòng (trong 3 ngày gần đây)
+  if (modelFallback && Date.now() - modelFallback.at < 3 * 86400e3 && modelFallback.wanted === modelOf(shown)) {
+    $('modelNote').textContent = `Lần dịch gần nhất, model ${modelFallback.wanted} bị lỗi nên Philomath đã dùng ${modelFallback.used}. Lỗi: ${modelFallback.error}`;
+    $('modelNote').className = 'status err';
+  }
 }
 
 let savedVoice = '';
@@ -41,10 +94,14 @@ voices();
 
 async function save() {
   const { settings } = await chrome.storage.local.get('settings');
+  keepModel(shown);
   const s = {
     ...DEF, ...(settings || {}),
+    provider: provider(),
     key: $('key').value.trim(),
-    model: $('customModel').value.trim() || $('model').value,
+    geminiKey: $('geminiKey').value.trim(),
+    model: cur.model || C.DEFAULT_MODEL,
+    geminiModel: cur.geminiModel || C.PROVIDERS.gemini.defaultModel,
     display: $('display').value,
     fontSize: Math.max(14, Math.min(60, Number($('fontSize').value) || 26)),
     dub: $('dub').checked,
@@ -54,6 +111,7 @@ async function save() {
   };
   const glossary = C.parseGlossary($('glossary').value);
   await chrome.storage.local.set({ settings: s, glossary });
+  cur = { ...s };
   $('saveStatus').textContent = 'Đã lưu.';
   $('saveStatus').className = 'status ok';
   setTimeout(() => { $('saveStatus').textContent = ''; }, 2500);
@@ -61,14 +119,22 @@ async function save() {
 
 $('save').addEventListener('click', save);
 $('test').addEventListener('click', async () => {
-  const key = $('key').value.trim();
+  const p = provider();
+  const key = (p === 'gemini' ? $('geminiKey') : $('key')).value.trim();
   if (!key) { $('keyStatus').textContent = 'Chưa dán key.'; $('keyStatus').className = 'status err'; return; }
+  keepModel(p);
   $('test').disabled = true;
   $('keyStatus').textContent = 'Đang kiểm…'; $('keyStatus').className = 'status';
-  const r = await chrome.runtime.sendMessage({ type: 'philo:test-key', key });
+  const r = await chrome.runtime.sendMessage({ type: 'philo:test-key', provider: p, key, model: modelOf(p) });
   $('test').disabled = false;
+  if (r?.models?.length) {
+    extra[p] = r.models;
+    const { modelLists } = await chrome.storage.local.get('modelLists');
+    await chrome.storage.local.set({ modelLists: { ...(modelLists || {}), [p]: r.models } });
+    fillModels(p, modelOf(p));
+  }
   if (r?.ok) {
-    $('keyStatus').textContent = `Key dùng được (model ${r.model}). Nhớ bấm Lưu cài đặt.`;
+    $('keyStatus').textContent = `Key dùng được, model ${r.model} trả lời bình thường.${r.models?.length ? ` Đã tải ${r.models.length} model của ${C.PROVIDERS[p].name} vào ô "Model dịch".` : ''} Nhớ bấm Lưu cài đặt.`;
     $('keyStatus').className = 'status ok';
   } else {
     $('keyStatus').textContent = r?.error || 'Không kiểm được key.';

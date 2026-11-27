@@ -27,7 +27,7 @@ def check(name, ok, detail=""):
     print(("ĐẠT  " if ok else "HỎNG ") + name + (f" — {detail}" if detail else ""), flush=True)
 
 # ---------------- Máy chủ giả Kyma ----------------
-stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0, "nodau_sent": 0}
+stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0, "nodau_sent": 0, "auth": [], "broken": 0}
 tts_lock = threading.Lock()
 SILENT = FIX / "silent.mp3"
 if not SILENT.exists():
@@ -42,6 +42,12 @@ class Mock(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         self.send_response(204); self._cors(); self.end_headers()
     def do_GET(self):
+        if self.path.endswith("/models"):
+            # Danh sách model kiểu Kyma (có type) và kiểu Google (models/…), trộn cả model không phải chữ để kiểm bộ lọc
+            ids = [{"id": "gemini-3.5-flash-lite", "type": "language"}, {"id": "deepseek-v4-flash", "type": "language"}, {"id": "qwen3-embedding-8b", "type": "embedding"}] \
+                if "/gemini/" not in self.path else [{"id": "models/gemini-flash-lite-latest"}, {"id": "models/gemini-flash-latest"}, {"id": "models/gemini-2.9-pro"}, {"id": "models/text-embedding-004"}, {"id": "models/gemini-2.9-flash-tts"}]
+            body = json.dumps({"object": "list", "data": ids}).encode()
+            self.send_response(200); self._cors(); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body); return
         if self.path.startswith("/fail-turbo/"): stats["fail_turbo"] = self.path.endswith("/on")
         body = json.dumps(stats).encode()
         self.send_response(200); self._cors(); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
@@ -66,6 +72,12 @@ class Mock(BaseHTTPRequestHandler):
                 stats["tts_live"] -= 1
             data = SILENT.read_bytes()
             self.send_response(200); self._cors(); self.send_header("Content-Type", "audio/mpeg"); self.send_header("X-Kyma-Cost-USD", "0.0004"); self.end_headers(); self.wfile.write(data); return
+        stats["auth"].append(self.headers.get("Authorization", "")[7:] + "@" + ("gemini" if "/gemini/" in self.path else "kyma") + ":" + str(req.get("model")))
+        if req.get("model") == "broken-model":
+            # Kiểu lỗi người dùng gặp 27/11: chọn model khác mặc định thì Kyma báo lỗi
+            stats["broken"] += 1
+            self.send_response(400); self._cors(); self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(b'{"error":{"message":"Model broken-model is not available for your tier","code":"model_not_available"}}'); return
         sysm = req["messages"][0]["content"]; user = req["messages"][-1]["content"]
         if "chuẩn bị dịch phụ đề" in sysm:
             stats["ctx"] += 1; time.sleep(1.2)
@@ -404,6 +416,43 @@ with sync_playwright() as pw:
     pg.wait_for_function("[...document.querySelectorAll('.philo-vi-block')].filter((v) => v.textContent.trim()).length >= 7", timeout=30000)
     vis = pg.evaluate("[...document.querySelectorAll('.philo-vi-block')].filter((v) => v.offsetParent && v.textContent.trim()).length")
     check("Nút 'Dịch lại' của bài viết: gọi dịch lại và hiện lại bản dịch", stats["page"] > before and vis >= 7, f"{stats['page'] - before} lần gọi, {vis} đoạn hiện")
+
+    # ---------- Nhà cung cấp: Google Gemini, model lỗi tự dùng model dự phòng, trang Cài đặt ----------
+    if not REAL_KEY:
+        gem = {**settings, "provider": "gemini", "geminiKey": "gem-key", "geminiModel": "gemini-flash-latest", "geminiBase": f"http://127.0.0.1:{PORT}/gemini/v1beta/openai"}
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", gem)
+        n0 = len(stats["auth"])
+        r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
+        used = stats["auth"][n0:]
+        check("Chọn Google Gemini: hỏi đáp gọi Gemini bằng key Gemini và model Gemini đã chọn", bool(r.get("ok")) and used == ["gem-key@gemini:gemini-flash-latest"], json.dumps(used))
+        bad = {**settings, "model": "broken-model"}
+        opts.evaluate("s => chrome.storage.local.set({settings: s, modelFallback: null})", bad)
+        n0 = len(stats["auth"])
+        r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
+        fb = ext_call("async () => (await chrome.storage.local.get('modelFallback')).modelFallback")
+        check("Model chọn bị lỗi: tự dùng model mặc định, vẫn trả lời, ghi lại để báo người dùng",
+              bool(r.get("ok")) and stats["auth"][n0:n0 + 2] == ["test-key@kyma:broken-model", "test-key@kyma:gemini-3.5-flash-lite"] and fb and fb.get("used") == "gemini-3.5-flash-lite",
+              json.dumps(stats["auth"][n0:]) + " | " + json.dumps(fb, ensure_ascii=False)[:120])
+        opts.reload(); opts.wait_for_selector("#key", state="attached"); opts.wait_for_timeout(500)
+        check("Cài đặt: báo model đã chọn từng bị lỗi", "broken-model" in opts.inner_text("#modelNote"), opts.inner_text("#modelNote")[:100])
+        href = opts.get_attribute("#kymaSignup", "href")
+        check("Cài đặt: có giới thiệu Kyma và nút đăng ký (link giới thiệu)", opts.is_visible("#kymaSignup") and "Kyma là gì" in opts.inner_text("#pv-kyma") and href.startswith("https://kymaapi.com"), href)
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", {**gem, "geminiKey": ""})
+        opts.reload(); opts.wait_for_selector("#key", state="attached"); opts.wait_for_timeout(500)
+        check("Cài đặt: lưu Gemini thì mở lại vẫn chọn Gemini, hiện ô key Gemini", opts.is_checked("input[name=provider][value=gemini]") and opts.is_visible("#geminiKey") and not opts.is_visible("#key"))
+        opts.fill("#geminiKey", "gem-key2"); opts.click("#test")
+        deadline = time.time() + 20  # trang tiện ích chặn eval nên không dùng wait_for_function
+        while time.time() < deadline and not any(c in (opts.get_attribute("#keyStatus", "class") or "").split() for c in ("ok", "err")):
+            time.sleep(0.2)
+        n_opt = opts.evaluate("[...document.querySelectorAll('#model option')].map((o) => o.value)")
+        check("Cài đặt: Kiểm key Gemini tải danh sách model (bỏ embedding, giọng đọc)", "status ok" in opts.get_attribute("#keyStatus", "class") and "gemini-2.9-pro" in n_opt and not any("embedding" in x or "tts" in x for x in n_opt),
+              opts.inner_text("#keyStatus")[:90] + " | " + ", ".join(n_opt))
+        opts.check("input[name=provider][value=kyma]")
+        check("Cài đặt: đổi về Kyma thì hiện ô key Kyma và model Kyma", opts.is_visible("#key") and not opts.is_visible("#geminiKey") and "gemini-3.5-flash-lite" in opts.evaluate("[...document.querySelectorAll('#model option')].map((o) => o.value)"))
+        opts.select_option("#model", "deepseek-v4-flash"); opts.click("#save"); opts.wait_for_timeout(400)
+        sv = ext_call("async () => (await chrome.storage.local.get('settings')).settings")
+        check("Cài đặt: Lưu giữ cả hai key, nhà cung cấp và model của từng nơi", sv.get("provider") == "kyma" and sv.get("model") == "deepseek-v4-flash" and sv.get("geminiKey") == "gem-key2" and sv.get("geminiModel") == "gemini-flash-latest", json.dumps({k: sv.get(k) for k in ["provider", "model", "geminiModel"]}))
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", settings)
 
     # ---------- Chi phí ----------
     usage = ext_call("async () => { const k = 'usage:' + new Date().toISOString().slice(0, 7); return (await chrome.storage.local.get(k))[k]; }")

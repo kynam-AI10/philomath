@@ -4,10 +4,38 @@
   'use strict';
 
   const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+  // Link đăng ký Kyma (link giới thiệu của tác giả). Đổi ở đây là đổi cả trang Cài đặt.
+  const KYMA_SIGNUP_URL = 'https://kymaapi.com';
+  /** Nhà cung cấp AI cho phần dịch và hỏi đáp (đều nhận yêu cầu kiểu OpenAI /chat/completions). */
+  const PROVIDERS = {
+    kyma: { id: 'kyma', name: 'Kyma', base: 'https://kymaapi.com/v1', defaultModel: DEFAULT_MODEL, signupUrl: KYMA_SIGNUP_URL },
+    gemini: { id: 'gemini', name: 'Google Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      defaultModel: 'gemini-flash-lite-latest', signupUrl: 'https://aistudio.google.com/apikey' },
+  };
+  // Model gợi ý cho phần dịch. "Kiểm key" còn tải thêm toàn bộ model của nhà cung cấp.
   const MODELS = [
-    { id: 'gemini-3.5-flash-lite', label: 'Nhanh, rẻ (mặc định)', usdPerWord: 0.0115 / 903 },
-    { id: 'gemini-3.7-flash', label: 'Chất lượng cao, chậm hơn', usdPerWord: 0.0346 / 903 },
+    { id: 'gemini-3.5-flash-lite', provider: 'kyma', label: 'Google Gemini 3.5 Flash Lite · nhanh, rẻ (mặc định)', usdPerWord: 0.0115 / 903 },
+    { id: 'gemini-3.7-flash', provider: 'kyma', label: 'Google Gemini 3.7 Flash · chất lượng cao hơn, chậm hơn', usdPerWord: 0.0346 / 903 },
+    { id: 'deepseek-v4-flash', provider: 'kyma', label: 'DeepSeek V4 Flash · rất rẻ' },
+    { id: 'gpt-6-luna', provider: 'kyma', label: 'OpenAI GPT-6 Luna · rẻ' },
+    { id: 'claude-haiku-5.5', provider: 'kyma', label: 'Anthropic Claude Haiku 5.5 · rẻ' },
+    { id: 'claude-sonnet-5.5', provider: 'kyma', label: 'Anthropic Claude Sonnet 5.5 · chất lượng cao, đắt hơn' },
+    { id: 'gemini-flash-lite-latest', provider: 'gemini', label: 'Gemini Flash Lite (bản mới nhất) · nhanh (mặc định)', usdPerWord: 0 },
+    { id: 'gemini-flash-latest', provider: 'gemini', label: 'Gemini Flash (bản mới nhất) · chất lượng cao hơn', usdPerWord: 0 },
   ];
+  /** Đã có key cho nhà cung cấp đang chọn chưa. */
+  const hasChatKey = (s) => !!(s && (s.provider === 'gemini' ? s.geminiKey : s.key));
+  const chatProviderName = (s) => (s && s.provider === 'gemini' ? 'Google Gemini' : 'Kyma');
+  const modelsFor = (provider) => MODELS.filter((m) => m.provider === (provider || 'kyma'));
+  /** Lọc danh sách model trả về từ GET /models: chỉ giữ model chữ (bỏ embedding, giọng, ảnh, video…). */
+  function chatModelIds(list, provider) {
+    const arr = Array.isArray(list?.data) ? list.data : Array.isArray(list) ? list : [];
+    const bad = /embed|rerank|tts|speech|transcri|whisper|image|imagen|veo|video|audio|live|aqa|vision-exp|moderation|realtime/i;
+    return [...new Set(arr
+      .filter((m) => !m.type || m.type === 'language')
+      .map((m) => String(m.id || '').replace(/^models\//, ''))
+      .filter((id) => id && !bad.test(id) && (provider !== 'gemini' || /^gem/.test(id))))].sort();
+  }
   // Thuật ngữ mặc định: giữ nguyên tiếng Anh. Người dùng sửa trong Cài đặt.
   // Thuật ngữ giữ nguyên tiếng Anh. Từ thông dụng (product, cloud, founder…) để model dịch sang tiếng Việt.
   const OLD_DEFAULT_GLOSSARY_V1 = ['MRR', 'ARR', 'SaaS', 'B2B', 'B2C', 'ICP', 'GTM', 'PMF', 'agent', 'AI agent', 'coding agent', 'prompt',
@@ -365,7 +393,7 @@
   }
 
   const api = {
-    DEFAULT_MODEL, MODELS, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, groupSentences, findAt, nextBatch, bufferAhead,
+    DEFAULT_MODEL, MODELS, PROVIDERS, KYMA_SIGNUP_URL, modelsFor, chatModelIds, hasChatKey, chatProviderName, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, groupSentences, findAt, nextBatch, bufferAhead,
     parseGlossary, glossaryToText, glossaryForPrompt, fmtTime, parseTime, contextMessages, translateMessages,
     qaMessages, pageMessages, parseJsonLoose, mergeTranslations, goodVi, cleanVi, fixTimings, toSrt, estimateUsd, countWords, speechRate, extractTimestamps,
   };

@@ -1,3 +1,4 @@
+const C = globalThis.PhiloCore;
 const $ = (id) => document.getElementById(id);
 const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = 'status ' + cls; };
 
@@ -10,7 +11,8 @@ const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = 's
   const k = 'usage:' + new Date().toISOString().slice(0, 7);
   const u = (await chrome.storage.local.get(k))[k];
   $('usage').textContent = `Tháng này: ${(u?.usd || 0).toFixed(3)} USD`;
-  if (!settings?.key) say('Chưa có key Kyma. Bấm Cài đặt để dán key.', 'err');
+  if (!C.hasChatKey(settings)) say(`Chưa có key ${C.chatProviderName(settings)}. Bấm Cài đặt để dán key.`, 'err');
+  else if (settings.provider === 'gemini') $('usage').textContent = 'Đang dùng Google Gemini (gói miễn phí, không tính phí ở đây).';
 
   $('where').textContent = isWatch ? 'Đang mở video YouTube.' : isWeb ? 'Đang mở một trang web.' : 'Mở một video YouTube hoặc một bài viết để dùng Philomath.';
   $('video').hidden = !isWatch;

@@ -235,3 +235,15 @@ test('toSrt: phụ đề song ngữ, mốc giờ đúng định dạng SRT, câu
   const srt = C.toSrt([{ id: 1, start: 0.5, end: 2.25, src: 'Hello there.' }, { id: 2, start: 3661.007, end: 3662, src: 'Not yet.' }], { 1: 'Xin chào.' });
   assert.equal(srt, '1\n00:00:00,500 --> 00:00:02,250\nXin chào.\nHello there.\n\n2\n01:01:01,007 --> 01:01:02,000\nNot yet.\n');
 });
+
+test('chatModelIds: chỉ giữ model chữ; Google bỏ tiền tố models/; hasChatKey theo nhà cung cấp', () => {
+  const kyma = { data: [{ id: 'gemini-3.5-flash-lite', type: 'language' }, { id: 'qwen3-embedding-8b', type: 'embedding' }, { id: 'gpt-transcribe', type: 'transcription' }, { id: 'deepseek-v4-flash', type: 'language' }] };
+  assert.deepEqual(C.chatModelIds(kyma, 'kyma'), ['deepseek-v4-flash', 'gemini-3.5-flash-lite']);
+  const g = { data: [{ id: 'models/gemini-flash-latest' }, { id: 'models/text-embedding-004' }, { id: 'models/gemini-2.9-flash-tts' }, { id: 'models/imagen-4' }, { id: 'models/gemini-2.9-pro' }] };
+  assert.deepEqual(C.chatModelIds(g, 'gemini'), ['gemini-2.9-pro', 'gemini-flash-latest']);
+  assert.equal(C.hasChatKey({ provider: 'gemini', key: 'k' }), false);
+  assert.equal(C.hasChatKey({ provider: 'gemini', geminiKey: 'g' }), true);
+  assert.equal(C.hasChatKey({ key: 'k' }), true);
+  assert.ok(C.modelsFor('kyma').some((m) => m.id === C.DEFAULT_MODEL));
+  assert.ok(C.modelsFor('gemini').some((m) => m.id === C.PROVIDERS.gemini.defaultModel));
+});

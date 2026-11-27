@@ -37,3 +37,6 @@ button:disabled { opacity: .55; cursor: default; }
 .check input { width: auto; }
 a { color: var(--accent); }
 kbd { font-family: ui-monospace, Consolas, monospace; font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+.btn-link { display: inline-block; padding: 8px 14px; border-radius: 8px; background: var(--accent, #4f46e5); color: #fff !important; text-decoration: none; font-weight: 600; }
+.btn-link:hover { filter: brightness(1.1); }
+.pv { margin-top: 8px; padding-top: 4px; border-top: 1px dashed rgba(127,127,127,.3); }

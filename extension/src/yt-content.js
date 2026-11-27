@@ -155,8 +155,8 @@
   async function start() {
     const videoId = currentVideoId();
     if (!videoId || !ensureUI()) return;
-    if (!settings.key && !(await chrome.storage.local.get('settings')).settings?.key) {
-      toast('Philomath chưa có key Kyma. Bấm biểu tượng Philomath → Cài đặt để dán key.');
+    if (!C.hasChatKey(settings) && !C.hasChatKey((await chrome.storage.local.get('settings')).settings)) {
+      toast(`Philomath chưa có key ${C.chatProviderName(settings)}. Bấm biểu tượng Philomath → Cài đặt để dán key.`);
       chrome.runtime.sendMessage({ type: 'philo:open-options' }).catch(() => {});
       return;
     }
@@ -179,7 +179,7 @@
     if (!st.sents.length) { stop(true); toast('Phụ đề trống. Thử bật CC rồi bấm VI lần nữa.'); return; }
     st.total = st.sents.length;
     const words = C.countWords(st.sents);
-    const est = C.estimateUsd(words, settings.model || C.DEFAULT_MODEL);
+    const est = settings.provider === 'gemini' ? null : C.estimateUsd(words, settings.model || C.DEFAULT_MODEL);
     st.startedAt = performance.now();
     st.startedVideoTime = video()?.currentTime || 0;
     setChip(`Philomath: đang dịch ${st.total} câu${est != null ? ` · ước tính ~${est.toFixed(3)} USD` : ''}`);

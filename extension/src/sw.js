@@ -1,4 +1,4 @@
-/* Philomath — service worker. Nơi duy nhất gọi Kyma API.
+/* Philomath — service worker. Nơi duy nhất gọi API AI (Kyma hoặc Google Gemini).
    Dịch theo hàng đợi đi trước chỗ đang xem, lưu tiến độ sau mỗi lô, hỏi đáp, dịch trang, tính chi phí. */
 importScripts('lib/core.js');
 const C = self.PhiloCore;
@@ -6,24 +6,42 @@ const KYMA_DEFAULT = 'https://kymaapi.com/v1';
 const base = (s) => s.apiBase || KYMA_DEFAULT; // apiBase: chỉ dùng khi kiểm thử với máy chủ giả
 
 const DEFAULTS = {
-  key: '', model: C.DEFAULT_MODEL, fallbackModel: 'gemini-3.7-flash', display: 'bilingual', fontSize: 26,
+  provider: 'kyma', key: '', model: C.DEFAULT_MODEL, geminiKey: '', geminiModel: C.PROVIDERS.gemini.defaultModel,
+  display: 'bilingual', fontSize: 26,
   dub: false, dubSource: 'auto', duck: 0.15, kymaVoice: 'minimax-speech-turbo', kymaVoiceId: 'Vietnamese_kindhearted_girl',
 };
 
-/** Câu lỗi dễ hiểu từ thân lỗi Kyma (JSON) */
-function kymaMessage(status, body) {
+/** Câu lỗi dễ hiểu từ thân lỗi (JSON) của Kyma hoặc Google Gemini */
+function kymaMessage(status, body, name = 'Kyma', model = '') {
   let m = '';
-  try { const j = JSON.parse(body); m = j.error?.message || j.message || ''; } catch (e) { m = String(body || '').slice(0, 120); }
-  if (status === 429) return 'Kyma đang giới hạn số yêu cầu cùng lúc với tài khoản của bạn. Philomath sẽ thử lại sau vài giây.';
+  try { const j = JSON.parse(body); const e = Array.isArray(j) ? j[0]?.error : j.error; m = e?.message || j.message || ''; } catch (e) { m = String(body || '').slice(0, 120); }
+  const mm = model ? ` (model ${model})` : '';
+  if (status === 429) return name === 'Kyma' ? 'Kyma đang giới hạn số yêu cầu cùng lúc với tài khoản của bạn. Philomath sẽ thử lại sau vài giây.'
+    : 'Google Gemini báo quá giới hạn số lần gọi của gói miễn phí. Philomath sẽ thử lại; nếu lặp lại, chờ một phút hoặc dùng Kyma.';
   if (status === 402) return 'Tài khoản Kyma hết tiền hoặc model này cần nạp tiền trước. Nạp thêm ở kymaapi.com.';
-  if (status === 401 || status === 403) return 'Key Kyma không đúng hoặc đã bị khóa. Kiểm lại trong Cài đặt.';
-  if (status >= 500) return 'Máy chủ Kyma đang lỗi tạm thời. Philomath sẽ thử lại.';
-  return `Kyma báo lỗi (${status})${m ? ': ' + m : ''}`;
+  if (status === 401 || status === 403) return `Key ${name} không đúng hoặc đã bị khóa. Kiểm lại trong Cài đặt.`;
+  if (status === 404 || /not.?found|does not exist|unknown model|invalid model/i.test(m)) return `${name} không có model này${mm}. Chọn model khác trong Cài đặt.`;
+  if (status >= 500) return `Máy chủ ${name} đang lỗi tạm thời${mm}. Philomath sẽ thử lại.`;
+  return `${name} báo lỗi (${status})${mm}${m ? ': ' + m : ''}`;
+}
+
+/** Cấu hình gọi AI theo nhà cung cấp đang chọn. apiBase/geminiBase chỉ dùng khi kiểm thử với máy chủ giả. */
+function chatCfg(s) {
+  if (s.provider === 'gemini') {
+    const model = s.geminiModel || C.PROVIDERS.gemini.defaultModel;
+    return { provider: 'gemini', name: 'Google Gemini', base: s.geminiBase || C.PROVIDERS.gemini.base, key: s.geminiKey, model,
+      fallback: model === C.PROVIDERS.gemini.defaultModel ? '' : C.PROVIDERS.gemini.defaultModel, waits: [0, 5000, 15000, 30000] };
+  }
+  // Model người dùng chọn lỗi thì tự dùng model mặc định (đã kiểm) để vẫn dịch được
+  return { provider: 'kyma', name: 'Kyma', base: base(s), key: s.key, model: s.model || C.DEFAULT_MODEL,
+    fallback: s.fallbackModel || C.DEFAULT_MODEL, waits: [0, 2000, 5000] };
 }
 
 async function getSettings() {
   const { settings, glossary } = await chrome.storage.local.get(['settings', 'glossary']);
-  return { ...DEFAULTS, ...(settings || {}), glossary: glossary || C.DEFAULT_GLOSSARY };
+  const s = { ...DEFAULTS, ...(settings || {}), glossary: glossary || C.DEFAULT_GLOSSARY };
+  s.chat = chatCfg(s);
+  return s;
 }
 
 chrome.runtime.onInstalled.addListener(async (d) => {
@@ -43,37 +61,46 @@ class KymaError extends Error {
   constructor(msg, status) { super(msg); this.status = status; }
 }
 
-async function kymaChat(s, messages, { model, max_tokens = 12000, json = false } = {}) {
-  if (!s.key) throw new KymaError('Chưa nhập key Kyma. Mở Cài đặt của Philomath để dán key.', 401);
-  const models = [model || s.model, s.fallbackModel].filter((m, i, a) => m && a.indexOf(m) === i);
+async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, noFallback = false } = {}) {
+  const c = s.chat || chatCfg(s);
+  if (!c.key) throw new KymaError(`Chưa nhập key ${c.name}. Mở Cài đặt của Philomath để dán key.`, 401);
+  const models = [model || c.model, noFallback ? '' : c.fallback].filter((m, i, a) => m && a.indexOf(m) === i);
   let lastErr;
   for (const m of models) {
-    for (const wait of [0, 2000, 5000]) {
+    for (const wait of c.waits) {
       if (wait) await sleep(wait);
       try {
-        const r = await fetch(`${base(s)}/chat/completions`, {
+        const r = await fetch(`${c.base}/chat/completions`, {
           method: 'POST',
-          headers: { Authorization: `Bearer ${s.key}`, 'Content-Type': 'application/json' },
+          headers: { Authorization: `Bearer ${c.key}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ model: m, messages, max_tokens, temperature: 0.2 }),
         });
         const body = await r.text();
-        if (r.status === 401 || r.status === 403) throw new KymaError('Key Kyma không đúng hoặc đã bị khóa.', r.status);
-        if (r.status === 402) throw new KymaError('Tài khoản Kyma hết tiền. Nạp thêm ở kymaapi.com.', 402);
-        if (r.status === 429 || r.status >= 500) { lastErr = new KymaError(kymaMessage(r.status, body), r.status); continue; }
-        if (!r.ok) throw new KymaError(kymaMessage(r.status, body), r.status);
+        if (r.status === 401 || r.status === 403) throw new KymaError(kymaMessage(r.status, body, c.name), r.status);
+        if (r.status === 402) throw new KymaError(kymaMessage(402, body, c.name), 402);
+        if (r.status === 429 || r.status >= 500) { lastErr = new KymaError(kymaMessage(r.status, body, c.name, m), r.status); continue; }
+        // Lỗi khác (model không có, tham số không nhận…): chuyển ngay sang model dự phòng, không chờ
+        if (!r.ok) { lastErr = new KymaError(kymaMessage(r.status, body, c.name, m), r.status); break; }
         const d = JSON.parse(body);
         const text = d.choices?.[0]?.message?.content || '';
-        if (!text.trim()) { lastErr = new KymaError('Kyma trả về rỗng', 0); continue; }
+        if (!text.trim()) { lastErr = new KymaError(`${c.name} trả về rỗng (model ${m}${d.choices?.[0]?.finish_reason ? ', ' + d.choices[0].finish_reason : ''})`, 0); continue; }
+        const data = json ? C.parseJsonLoose(text) : null; // JSON hỏng → ném lỗi → thử lại
         const cost = Number(d.usage?.cost || 0);
         await addUsage(cost);
-        return { text, cost, model: m, data: json ? C.parseJsonLoose(text) : null };
+        if (m !== models[0]) noteFallback(models[0], m, lastErr);
+        return { text, cost, model: m, data };
       } catch (e) {
         if (e instanceof KymaError && [401, 402, 403].includes(e.status)) throw e;
         lastErr = e;
       }
     }
   }
-  throw lastErr || new KymaError('Không gọi được Kyma', 0);
+  throw lastErr || new KymaError(`Không gọi được ${c.name}`, 0);
+}
+
+// Model người dùng chọn bị lỗi nên đã dùng model dự phòng: ghi lại để Cài đặt báo cho người dùng
+function noteFallback(wanted, used, err) {
+  chrome.storage.local.set({ modelFallback: { wanted, used, error: String(err?.message || err || ''), at: Date.now() } }).catch(() => {});
 }
 
 async function addUsage(usd) {
@@ -338,7 +365,10 @@ async function ensureOffscreen() {
 
 async function listenStart({ tabId, streamId, title, url, testAudioUrl }) {
   const s = await getSettings();
-  if (!s.key) return { ok: false, error: 'Chưa nhập key Kyma. Mở Cài đặt để dán key.' };
+  if (!s.key) return { ok: false, error: s.provider === 'gemini'
+    ? 'Nghe và dịch cần thêm key Kyma (để chép lời từ âm thanh). Mở Cài đặt, dán key Kyma; phần dịch vẫn dùng Google Gemini.'
+    : 'Chưa nhập key Kyma. Mở Cài đặt để dán key.' };
+  if (!s.chat.key) return { ok: false, error: `Chưa nhập key ${s.chat.name}. Mở Cài đặt để dán key.` };
   await ensureOffscreen();
   try {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['src/listen-overlay.js'] });
@@ -454,10 +484,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'philo:page-reset': return resetPage(msg.url);
       case 'philo:tts': return ttsKyma(msg);
       case 'philo:test-key': {
+        // Kiểm key + model của nhà cung cấp đang chọn trong Cài đặt (chưa cần lưu), và tải danh sách model
         const s = await getSettings();
-        if (msg.key) s.key = msg.key;
-        const r = await kymaChat(s, [{ role: 'user', content: 'Trả lời đúng một chữ: OK' }], { max_tokens: 2000 });
-        return { ok: true, model: r.model, cost: r.cost };
+        if (msg.provider) s.provider = msg.provider;
+        if (s.provider === 'gemini') { if (msg.key) s.geminiKey = msg.key; if (msg.model) s.geminiModel = msg.model; }
+        else { if (msg.key) s.key = msg.key; if (msg.model) s.model = msg.model; }
+        s.chat = chatCfg(s);
+        let models = [];
+        try {
+          const lr = await fetch(`${s.chat.base}/models`, { headers: { Authorization: `Bearer ${s.chat.key}` } });
+          if (lr.ok) models = C.chatModelIds(await lr.json(), s.chat.provider);
+        } catch (e) { /* danh sách model không bắt buộc */ }
+        const r = await kymaChat(s, [{ role: 'user', content: 'Trả lời đúng một chữ: OK' }], { max_tokens: 2000, noFallback: true });
+        return { ok: true, model: r.model, cost: r.cost, models };
       }
       case 'philo:open-options': chrome.runtime.openOptionsPage(); return { ok: true };
       case 'philo:open-panel': {

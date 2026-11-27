@@ -14,16 +14,33 @@
 <main>
   <header>
     <div class="brand"><img src="../icons/icon48.png" alt=""><h1>Philomath · Cài đặt</h1></div>
-    <p class="muted">Xem video và đọc bài viết tiếng Anh bằng tiếng Việt. Mọi thứ lưu trong máy bạn; key chỉ gửi tới Kyma.</p>
+    <p class="muted">Xem video và đọc bài viết tiếng Anh bằng tiếng Việt. Mọi thứ lưu trong máy bạn; key chỉ gửi tới nhà cung cấp AI bạn chọn.</p>
   </header>
 
   <section class="card">
-    <h2>1. Key Kyma</h2>
-    <p class="muted">Lấy key ở <a href="https://kymaapi.com" target="_blank" rel="noopener">kymaapi.com</a>. Nên đặt giới hạn chi tiêu trên Kyma. Dịch 30 phút video tốn khoảng 0,07 USD với model mặc định (đo 27/11/2026).</p>
-    <label for="key">Key</label>
-    <div class="row">
+    <h2>1. Nhà cung cấp AI</h2>
+    <p class="muted">Philomath gọi AI bằng key của chính bạn để dịch và trả lời câu hỏi. Chọn một nơi:</p>
+    <label class="check"><input type="radio" name="provider" value="kyma"> <span><b>Kyma</b>: một key dùng được nhiều model (Gemini, GPT, Claude, DeepSeek…)</span></label>
+    <label class="check"><input type="radio" name="provider" value="gemini"> <span><b>Google Gemini</b>: key miễn phí của Google, có giới hạn số lần gọi</span></label>
+
+    <div id="pv-kyma" class="pv">
+      <p class="muted"><b>Kyma là gì?</b> Kyma là cổng gọi hơn 100 model AI bằng một key duy nhất, trả theo mức dùng, nạp từ 5 USD. Dịch 30 phút video tốn khoảng 0,07 USD với model mặc định (đo 27/11/2026). Kyma cũng có giọng đọc và chép lời cho lồng tiếng và "Nghe và dịch".</p>
+      <p><a id="kymaSignup" class="btn-link" href="https://kymaapi.com" target="_blank" rel="noopener">Đăng ký Kyma và lấy key →</a></p>
+      <label for="key">Key Kyma</label>
       <input id="key" type="password" autocomplete="off" placeholder="dán key Kyma vào đây">
-      <button id="test" style="flex:0 0 auto">Kiểm key</button>
+      <p class="muted">Nên đặt giới hạn chi tiêu trong trang tài khoản Kyma.</p>
+    </div>
+
+    <div id="pv-gemini" class="pv" hidden>
+      <p class="muted"><b>Google Gemini</b>: lấy key miễn phí ở Google AI Studio (đăng nhập bằng tài khoản Google). Gói miễn phí giới hạn số lần gọi mỗi phút, mỗi ngày; video dài có thể dịch chậm hơn. Ở gói miễn phí, Google có thể dùng nội dung gửi lên để cải thiện sản phẩm.</p>
+      <p><a id="geminiSignup" class="btn-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Lấy key Gemini miễn phí →</a></p>
+      <label for="geminiKey">Key Google Gemini</label>
+      <input id="geminiKey" type="password" autocomplete="off" placeholder="dán key Gemini (bắt đầu bằng AIza…)">
+      <p class="muted">Lồng tiếng bằng giọng Kyma và "Nghe và dịch" vẫn cần key Kyma (dán ở mục Kyma).</p>
+    </div>
+
+    <div class="row" style="justify-content:flex-start;margin-top:10px">
+      <button id="test" style="flex:0 0 auto">Kiểm key và tải danh sách model</button>
     </div>
     <div id="keyStatus" class="status"></div>
   </section>
@@ -32,7 +49,8 @@
     <h2>2. Dịch</h2>
     <label for="model">Model dịch</label>
     <select id="model"></select>
-    <label for="customModel">Hoặc gõ tên model khác trên Kyma (bỏ trống để dùng ô trên)</label>
+    <p class="muted" id="modelNote"></p>
+    <label for="customModel">Hoặc gõ tên model khác của nhà cung cấp (bỏ trống để dùng ô trên)</label>
     <input id="customModel" type="text" placeholder="ví dụ claude-haiku-5.5">
     <label for="glossary">Bảng thuật ngữ</label>
     <p class="muted">Mỗi dòng một thuật ngữ. Chỉ ghi từ gốc = giữ nguyên tiếng Anh. Ghi <kbd>gốc = cách dịch</kbd> để luôn dịch cố định.</p>

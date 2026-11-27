@@ -5,7 +5,7 @@
 
 ---
 
-*English: Philomath is a Chrome/Edge extension that turns English YouTube videos and articles into Vietnamese. It translates the whole video in context (with a glossary for technical terms), stays ahead of playback so subtitles never lag, and adds Vietnamese voice-over, Q&A with clickable timestamps, and notes. Bring your own [Kyma](https://kymaapi.com) API key. MIT licensed.*
+*English: Philomath is a Chrome/Edge extension that turns English YouTube videos and articles into Vietnamese. It translates the whole video in context (with a glossary for technical terms), stays ahead of playback so subtitles never lag, and adds Vietnamese voice-over, Q&A with clickable timestamps, and notes. Bring your own [Kyma](https://kymaapi.com) or free Google Gemini API key. MIT licensed.*
 
 ## Vì sao làm
 
@@ -30,8 +30,9 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 
 1. Tải mã nguồn: bấm **Code → Download ZIP** rồi giải nén. Hoặc `git clone` repo này.
 2. Mở `chrome://extensions` (Edge: `edge://extensions`). Bật **Developer mode** (Chế độ nhà phát triển), bấm **Load unpacked** (Tải tiện ích đã giải nén) rồi chọn thư mục **`extension`**.
-3. Trang Cài đặt của Philomath tự mở. Dán **key Kyma**, bấm **Kiểm key**, rồi **Lưu cài đặt**.
-   - Lấy key ở [kymaapi.com](https://kymaapi.com). Nên đặt giới hạn chi tiêu trên Kyma.
+3. Trang Cài đặt của Philomath tự mở. Chọn nhà cung cấp AI, dán key, bấm **Kiểm key và tải danh sách model**, rồi **Lưu cài đặt**.
+   - **Kyma** (khuyên dùng): một key gọi được hơn 100 model (Gemini, GPT, Claude, DeepSeek…), trả theo mức dùng. [Đăng ký Kyma](https://kymaapi.com). Nên đặt giới hạn chi tiêu trên Kyma.
+   - **Google Gemini**: key miễn phí ở [Google AI Studio](https://aistudio.google.com/apikey), có giới hạn số lần gọi mỗi phút, mỗi ngày. Lồng tiếng giọng Kyma và "Nghe và dịch" vẫn cần key Kyma.
 4. Mở một video YouTube tiếng Anh có phụ đề (CC), bấm nút **VI** ở góc dưới bên phải trình phát.
 5. Muốn hỏi đáp và ghi chú: bấm biểu tượng Philomath trên thanh công cụ, chọn **Mở khung học**.
 
@@ -39,7 +40,7 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 
 ## Chi phí
 
-Bạn trả thẳng cho Kyma theo mức dùng. Philomath không thu gì và không có máy chủ riêng.
+Bạn trả thẳng cho Kyma theo mức dùng, hoặc dùng key Google Gemini miễn phí. Philomath không thu gì và không có máy chủ riêng.
 
 | Việc | Model mặc định `gemini-3.5-flash-lite` |
 |---|---|
@@ -47,19 +48,19 @@ Bạn trả thẳng cho Kyma theo mức dùng. Philomath không thu gì và khô
 | Dịch 30 phút video | khoảng 0,07 USD |
 | Xem lại video đã dịch | 0 USD |
 
-Có tùy chọn `gemini-3.7-flash`: câu mượt hơn, nhưng đắt gấp khoảng 3 lần và chậm hơn. Đổi trong Cài đặt.
+Trong Cài đặt có thêm nhiều model khác (DeepSeek, GPT, Claude, Gemini Flash…), và nút tải toàn bộ danh sách model của nhà cung cấp. Model chọn bị lỗi thì Philomath tự dùng model mặc định để vẫn dịch được.
 
 ## Riêng tư
 
 - Key, bản dịch và ghi chú chỉ nằm trong máy bạn (`chrome.storage.local`).
-- Lời thoại chỉ được gửi tới Kyma để dịch. Không có máy chủ trung gian, không thu thập dữ liệu.
-- Philomath chỉ đọc phụ đề mà trình phát YouTube đã tải cho chính bạn. Không tải video, không xuất file phụ đề để chia sẻ.
+- Lời thoại chỉ được gửi tới nhà cung cấp AI bạn chọn (Kyma hoặc Google) để dịch. Không có máy chủ trung gian, không thu thập dữ liệu.
+- Philomath chỉ đọc phụ đề mà trình phát YouTube đã tải cho chính bạn. Không tải video. Nút "Xuất phụ đề" để bạn tự học lại; đừng chia sẻ lại phụ đề của video có bản quyền.
 
 ## Cách hoạt động (cho người muốn sửa code)
 
 - **`extension/src/yt-main.js`:** chạy trong trang YouTube, bắt gói phụ đề trình phát tự tải (`/api/timedtext`).
 - **`extension/src/lib/core.js`:** gom mẩu phụ đề thành câu dễ đọc, hàng đợi dịch đi trước chỗ đang xem, câu lệnh cho model. Không phụ thuộc trình duyệt, có bộ kiểm.
-- **`extension/src/sw.js`:** service worker, nơi duy nhất gọi Kyma. Lưu tiến độ sau mỗi lô để không dịch lại.
+- **`extension/src/sw.js`:** service worker, nơi duy nhất gọi API AI (Kyma hoặc Google Gemini). Lưu tiến độ sau mỗi lô để không dịch lại.
 - **`extension/src/yt-content.js`:** nút VI, lớp phụ đề khớp từng khung hình, lồng tiếng, nhật ký độ trễ.
 - **`extension/src/sidepanel.*`:** khung học: lời thoại, hỏi đáp, ghi chú.
 - **`extension/src/page.js`:** dịch bài viết song ngữ.

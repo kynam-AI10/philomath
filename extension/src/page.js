@@ -77,7 +77,7 @@
     if (a === 'close') { toggle(false); bar.remove(); }
   });
   async function redo() {
-    if (!confirm('Xóa bản dịch đã lưu của trang này và dịch lại từ đầu? (tốn thêm một ít phí Kyma)')) return;
+    if (!confirm('Xóa bản dịch đã lưu của trang này và dịch lại từ đầu? (tốn thêm một ít phí AI nếu dùng Kyma)')) return;
     await chrome.runtime.sendMessage({ type: 'philo:page-reset', url: location.href }).catch(() => {});
     for (const k of Object.keys(vi)) delete vi[k];
     for (const b of blocks) if (b.viEl) b.viEl.textContent = '';
