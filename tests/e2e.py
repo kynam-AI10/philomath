@@ -449,9 +449,9 @@ with sync_playwright() as pw:
               opts.inner_text("#keyStatus")[:90] + " | " + ", ".join(n_opt))
         opts.check("input[name=provider][value=kyma]")
         check("Cài đặt: đổi về Kyma thì hiện ô key Kyma và model Kyma", opts.is_visible("#key") and not opts.is_visible("#geminiKey") and "gemini-3.5-flash-lite" in opts.evaluate("[...document.querySelectorAll('#model option')].map((o) => o.value)"))
-        opts.select_option("#model", "deepseek-v4-flash"); opts.click("#save"); opts.wait_for_timeout(400)
+        opts.select_option("#model", "gpt-oss-120b"); opts.click("#save"); opts.wait_for_timeout(400)
         sv = ext_call("async () => (await chrome.storage.local.get('settings')).settings")
-        check("Cài đặt: Lưu giữ cả hai key, nhà cung cấp và model của từng nơi", sv.get("provider") == "kyma" and sv.get("model") == "deepseek-v4-flash" and sv.get("geminiKey") == "gem-key2" and sv.get("geminiModel") == "gemini-flash-latest", json.dumps({k: sv.get(k) for k in ["provider", "model", "geminiModel"]}))
+        check("Cài đặt: Lưu giữ cả hai key, nhà cung cấp và model của từng nơi", sv.get("provider") == "kyma" and sv.get("model") == "gpt-oss-120b" and sv.get("geminiKey") == "gem-key2" and sv.get("geminiModel") == "gemini-flash-latest", json.dumps({k: sv.get(k) for k in ["provider", "model", "geminiModel"]}))
         opts.evaluate("s => chrome.storage.local.set({settings: s})", settings)
 
     # ---------- Chi phí ----------

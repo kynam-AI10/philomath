@@ -5,7 +5,7 @@
 
 ---
 
-*English: Philomath is a Chrome/Edge extension that turns English YouTube videos and articles into Vietnamese. It translates the whole video in context (with a glossary for technical terms), stays ahead of playback so subtitles never lag, and adds Vietnamese voice-over, Q&A with clickable timestamps, and notes. Bring your own [Kyma](https://kymaapi.com) or free Google Gemini API key. MIT licensed.*
+*English: Philomath is a Chrome/Edge extension that turns English YouTube videos and articles into Vietnamese. It translates the whole video in context (with a glossary for technical terms), stays ahead of playback so subtitles never lag, and adds Vietnamese voice-over, Q&A with clickable timestamps, and notes. Bring your own [Kyma](https://kymaapi.com/r/NAMLAN) or free Google Gemini API key. MIT licensed.*
 
 ## Vì sao làm
 
@@ -31,7 +31,7 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 1. Tải mã nguồn: bấm **Code → Download ZIP** rồi giải nén. Hoặc `git clone` repo này.
 2. Mở `chrome://extensions` (Edge: `edge://extensions`). Bật **Developer mode** (Chế độ nhà phát triển), bấm **Load unpacked** (Tải tiện ích đã giải nén) rồi chọn thư mục **`extension`**.
 3. Trang Cài đặt của Philomath tự mở. Chọn nhà cung cấp AI, dán key, bấm **Kiểm key và tải danh sách model**, rồi **Lưu cài đặt**.
-   - **Kyma** (khuyên dùng): một key gọi được hơn 100 model (Gemini, GPT, Claude, DeepSeek…), trả theo mức dùng. [Đăng ký Kyma](https://kymaapi.com). Nên đặt giới hạn chi tiêu trên Kyma.
+   - **Kyma** (khuyên dùng): một key gọi được hơn 100 model (Gemini, GPT, Claude, DeepSeek…), trả theo mức dùng. [Đăng ký Kyma](https://kymaapi.com/r/NAMLAN). Nên đặt giới hạn chi tiêu trên Kyma.
    - **Google Gemini**: key miễn phí ở [Google AI Studio](https://aistudio.google.com/apikey), có giới hạn số lần gọi mỗi phút, mỗi ngày. Lồng tiếng giọng Kyma và "Nghe và dịch" vẫn cần key Kyma.
 4. Mở một video YouTube tiếng Anh có phụ đề (CC), bấm nút **VI** ở góc dưới bên phải trình phát.
 5. Muốn hỏi đáp và ghi chú: bấm biểu tượng Philomath trên thanh công cụ, chọn **Mở khung học**.
@@ -48,7 +48,16 @@ Bạn trả thẳng cho Kyma theo mức dùng, hoặc dùng key Google Gemini mi
 | Dịch 30 phút video | khoảng 0,07 USD |
 | Xem lại video đã dịch | 0 USD |
 
-Trong Cài đặt có thêm nhiều model khác (DeepSeek, GPT, Claude, Gemini Flash…), và nút tải toàn bộ danh sách model của nhà cung cấp. Model chọn bị lỗi thì Philomath tự dùng model mặc định để vẫn dịch được.
+Đo trên 10 câu khó của một video phỏng vấn (27/11/2026):
+
+| Model | Câu đúng ý | Phí so với mặc định |
+|---|---|---|
+| `gemini-3.5-flash-lite` (mặc định) | 8/10, đôi khi còn sót chữ tiếng Anh | 1× |
+| `gemini-3.7-flash` | 10/10, câu tự nhiên nhất | ~4× |
+| `gemini-3-flash` | 10/10 | ~7× |
+| `gpt-oss-120b` | 7/10 | ~0,9× |
+
+Trong Cài đặt còn có nút tải toàn bộ danh sách model của nhà cung cấp (DeepSeek, GPT, Claude…). Model chọn bị lỗi thì Philomath tự dùng model mặc định để vẫn dịch được.
 
 ## Riêng tư
 

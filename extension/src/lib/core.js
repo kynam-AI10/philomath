@@ -5,7 +5,7 @@
 
   const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
   // Link đăng ký Kyma (link giới thiệu của tác giả). Đổi ở đây là đổi cả trang Cài đặt.
-  const KYMA_SIGNUP_URL = 'https://kymaapi.com';
+  const KYMA_SIGNUP_URL = 'https://kymaapi.com/r/NAMLAN';
   /** Nhà cung cấp AI cho phần dịch và hỏi đáp (đều nhận yêu cầu kiểu OpenAI /chat/completions). */
   const PROVIDERS = {
     kyma: { id: 'kyma', name: 'Kyma', base: 'https://kymaapi.com/v1', defaultModel: DEFAULT_MODEL, signupUrl: KYMA_SIGNUP_URL },
@@ -14,12 +14,11 @@
   };
   // Model gợi ý cho phần dịch. "Kiểm key" còn tải thêm toàn bộ model của nhà cung cấp.
   const MODELS = [
-    { id: 'gemini-3.5-flash-lite', provider: 'kyma', label: 'Google Gemini 3.5 Flash Lite · nhanh, rẻ (mặc định)', usdPerWord: 0.0115 / 903 },
-    { id: 'gemini-3.7-flash', provider: 'kyma', label: 'Google Gemini 3.7 Flash · chất lượng cao hơn, chậm hơn', usdPerWord: 0.0346 / 903 },
-    { id: 'deepseek-v4-flash', provider: 'kyma', label: 'DeepSeek V4 Flash · rất rẻ' },
-    { id: 'gpt-6-luna', provider: 'kyma', label: 'OpenAI GPT-6 Luna · rẻ' },
-    { id: 'claude-haiku-5.5', provider: 'kyma', label: 'Anthropic Claude Haiku 5.5 · rẻ' },
-    { id: 'claude-sonnet-5.5', provider: 'kyma', label: 'Anthropic Claude Sonnet 5.5 · chất lượng cao, đắt hơn' },
+    // Đo 27/11/2026 trên 10 câu khó (tests/quality/model_probe.js); phí theo từ quy từ lần đo model mặc định
+    { id: 'gemini-3.5-flash-lite', provider: 'kyma', label: 'Gemini 3.5 Flash Lite · nhanh, rẻ (mặc định)', usdPerWord: 0.0115 / 903 },
+    { id: 'gemini-3.7-flash', provider: 'kyma', label: 'Gemini 3.7 Flash · câu tự nhiên nhất, đắt gấp ~4 lần', usdPerWord: 0.0478 / 903 },
+    { id: 'gemini-3-flash', provider: 'kyma', label: 'Gemini 3 Flash · chất lượng cao, đắt gấp ~7 lần', usdPerWord: 0.0815 / 903 },
+    { id: 'gpt-oss-120b', provider: 'kyma', label: 'GPT-OSS 120B · rẻ nhất, câu kém mượt hơn', usdPerWord: 0.0103 / 903 },
     { id: 'gemini-flash-lite-latest', provider: 'gemini', label: 'Gemini Flash Lite (bản mới nhất) · nhanh (mặc định)', usdPerWord: 0 },
     { id: 'gemini-flash-latest', provider: 'gemini', label: 'Gemini Flash (bản mới nhất) · chất lượng cao hơn', usdPerWord: 0 },
   ];
@@ -285,8 +284,9 @@
   const unaccented = (vi) => (vi.match(/[A-Za-z]{2,}/g) || []).length >= 4 && !VI_MARK.test(vi);
   // Từ đệm model còn để lại ("Mmm.", "Mhm") — chỉ bỏ khi câu còn chữ khác
   const FILLER = /(^|[\s(…])(?:m{2,}h?m*|mhm+|hmm+|ừm+|uh+m*|um+)[.,!…]*(?=\s|$)/giu;
+  const FILLER_PAREN = /\s*\((?:m{2,}h?m*|mhm+|hmm+|uh+m*|um+)[.,!…]*\)/giu;
   const stripFillers = (vi) => {
-    const t = vi.replace(FILLER, '$1').replace(/\s{2,}/g, ' ').trim();
+    const t = vi.replace(FILLER_PAREN, '').replace(FILLER, '$1').replace(/\s{2,}/g, ' ').trim();
     return /[\p{L}\d]/u.test(t) ? t : vi;
   };
   /** Bỏ từ đệm còn sót trong bản dịch đã lưu (bản cũ). */

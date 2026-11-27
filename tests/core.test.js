@@ -247,3 +247,8 @@ test('chatModelIds: chỉ giữ model chữ; Google bỏ tiền tố models/; ha
   assert.ok(C.modelsFor('kyma').some((m) => m.id === C.DEFAULT_MODEL));
   assert.ok(C.modelsFor('gemini').some((m) => m.id === C.PROVIDERS.gemini.defaultModel));
 });
+
+test('bỏ từ đệm trong ngoặc: "(Mhm)" giữa câu', () => {
+  assert.equal(C.cleanVi('Và giờ anh đã thấy điều đó (Mhm) góp phần tạo nên tương lai.'), 'Và giờ anh đã thấy điều đó góp phần tạo nên tương lai.');
+  assert.equal(C.cleanVi('Vercel (Thật tuyệt vời.) là nhà cung cấp'), 'Vercel (Thật tuyệt vời.) là nhà cung cấp');
+});
