@@ -120,6 +120,7 @@ test('speechRate: giới hạn 0,9–1,6 nhân tốc độ phát', () => {
 
 test('estimateUsd theo số đo 27/11', () => {
   assert.ok(Math.abs(C.estimateUsd(903, 'gemini-3.5-flash-lite') - 0.0115) < 1e-9);
+  assert.ok(Math.abs(C.estimateUsd(903, 'gemini-3.7-flash') - 0.0478) < 1e-9);
   assert.equal(C.estimateUsd(100, 'model-la'), null);
 });
 
@@ -286,4 +287,47 @@ test('mất dấu: đoạn viết hoa toàn bộ và chữ dạng tách dấu (N
   assert.equal(r.map[1], 'Câu trả lời là (đúng vậy) không có cách nào khác.');
   const v = C.mergeTranslations([{ id: 1 }], [{ id: 1, vi: 'Thật thú vị. (Đúng vậy.)' }], { video: true });
   assert.equal(v.map[1], 'Thật thú vị.');
+});
+
+test('0.2.4: model mặc định 3.7 Flash, lite là lựa chọn tiết kiệm; lọc model không dùng để dịch', () => {
+  assert.equal(C.DEFAULT_MODEL, 'gemini-3.7-flash');
+  assert.equal(C.BACKUP_MODEL, 'gemini-3.5-flash-lite');
+  assert.match(C.MODELS.find((m) => m.id === 'gemini-3.5-flash-lite').label, /tiết kiệm/);
+  const g = { data: [{ id: 'models/gemini-2.5-computer-use-preview-10-2025' }, { id: 'models/gemini-3.1-pro-preview-customtools' }, { id: 'models/gemini-flash-latest' }] };
+  assert.deepEqual(C.chatModelIds(g, 'gemini'), ['gemini-flash-latest']);
+});
+
+test('0.2.4: prompt phụ đề dặn bỏ câu nói dở, cụm đệm, "you" chung dịch là "bạn"', () => {
+  const sys = C.translateMessages({ title: 't', batch: [{ id: 1, src: 'x' }] })[0].content;
+  assert.match(sys, /câu nói dở/);
+  assert.match(sys, /bạn biết đấy/);
+  assert.match(sys, /không trộn "anh" với "bạn"/);
+});
+
+test('0.2.4: splitCue chia câu dài làm 2–3 phần tại dấu câu, không ngắt trong ngoặc, đủ thời gian mới chia', () => {
+  const vi = 'Vì vậy, nếu bạn là sinh viên khoa học máy tính và muốn khởi nghiệp, tốt hơn hết bạn nên học một lớp về di truyền học. Hoặc tuyệt hơn nữa, hãy đi làm cho một công ty công nghệ sinh học.';
+  const src = 'So if you are a CS major and you want to start a startup, you are better off taking a class on genetics. Or better yet, go work for a biotech company.';
+  const parts = C.splitCue(vi, src, { dur: 8 });
+  assert.equal(parts.length, 2);
+  assert.match(parts[0].vi, /di truyền học\.$/); // ngắt sau dấu chấm
+  assert.equal(parts.map((p) => p.vi).join(' '), vi); // không mất chữ
+  assert.equal(parts[0].from, 0); assert.equal(parts[1].to, 1);
+  assert.ok(parts[0].to > 0.3 && parts[0].to < 0.7);
+  assert.equal(parts.map((p) => p.src).join(' '), src);
+  // Câu ngắn hoặc thời lượng quá ngắn: giữ nguyên
+  assert.equal(C.splitCue('Xin chào các bạn.', 'Hello.', { dur: 5 }).length, 1);
+  assert.equal(C.splitCue(vi, src, { dur: 2 }).length, 1);
+  // Không ngắt trong ngoặc
+  const pv = 'Khi tôi quay lại thì không, Vercel (một nhà cung cấp hạ tầng rất lớn, rất tuyệt, ai cũng biết, đúng không) mới là nhà cung cấp hạ tầng của chúng tôi lúc ấy.';
+  for (const p of C.splitCue(pv, 'x y', { dur: 8 })) assert.equal((p.vi.match(/\(/g) || []).length, (p.vi.match(/\)/g) || []).length);
+});
+
+test('0.2.4: toSrt chia câu dài thành nhiều khối liền mạch', () => {
+  const vi = 'Vì vậy, nếu bạn là sinh viên khoa học máy tính và muốn khởi nghiệp, tốt hơn hết bạn nên học một lớp về di truyền học. Hoặc tuyệt hơn nữa, hãy đi làm cho một công ty công nghệ sinh học.';
+  const srt = C.toSrt([{ id: 1, start: 10, end: 18, src: 'So if you are a CS major. Or better yet, go work for a biotech company.' }], { 1: vi });
+  const blocks = srt.trim().split('\n\n');
+  assert.equal(blocks.length, 2);
+  assert.match(blocks[0], /^1\n00:00:10,000 --> 00:00:1\d,\d{3}\n/);
+  assert.match(blocks[1], /^2\n00:00:1\d,\d{3} --> 00:00:18,000\n/);
+  assert.equal(blocks[0].split('\n')[1].split(' --> ')[1], blocks[1].split('\n')[1].split(' --> ')[0]);
 });

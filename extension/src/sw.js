@@ -35,8 +35,9 @@ function chatCfg(s) {
       fallback: model === C.PROVIDERS.gemini.defaultModel ? '' : C.PROVIDERS.gemini.defaultModel, waits: [0, 5000, 15000, 30000] };
   }
   // Model người dùng chọn lỗi thì tự dùng model mặc định (đã kiểm) để vẫn dịch được
-  return { provider: 'kyma', name: 'Kyma', base: base(s), key: s.key, model: s.model || C.DEFAULT_MODEL,
-    fallback: s.fallbackModel || C.DEFAULT_MODEL, waits: [0, 2000, 5000] };
+  const model = s.model || C.DEFAULT_MODEL;
+  return { provider: 'kyma', name: 'Kyma', base: base(s), key: s.key, model,
+    fallback: s.fallbackModel || (model === C.DEFAULT_MODEL ? C.BACKUP_MODEL : C.DEFAULT_MODEL), waits: [0, 2000, 5000] };
 }
 
 async function getSettings() {
@@ -63,14 +64,18 @@ class KymaError extends Error {
   constructor(msg, status) { super(msg); this.status = status; }
 }
 
-async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, noFallback = false } = {}) {
+async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, noFallback = false, onWait = null } = {}) {
   const c = s.chat || chatCfg(s);
   if (!c.key) throw new KymaError(`Chưa nhập key ${c.name}. Mở Cài đặt của Philomath để dán key.`, 401);
   const models = [model || c.model, noFallback ? '' : c.fallback].filter((m, i, a) => m && a.indexOf(m) === i);
   let lastErr;
   for (const m of models) {
     for (const wait of c.waits) {
-      if (wait) await sleep(wait);
+      if (wait) {
+        // Đang chờ vì nhà cung cấp giới hạn số lần gọi (429): báo cho người dùng thay vì đứng yên
+        if (onWait && lastErr?.status === 429) try { onWait(Math.round(wait / 1000), c.name); } catch (e) { /* bỏ qua */ }
+        await sleep(wait);
+      }
       try {
         const r = await fetch(`${c.base}/chat/completions`, {
           method: 'POST',
@@ -281,7 +286,8 @@ async function translatePage({ url, title, blocks }, tabId) {
   const todo = blocks.filter((b) => !fresh(b));
   for (const b of todo) { if (p.src[b.id] !== b.src) delete p.vi[b.id]; p.src[b.id] = b.src; }
   if (have.length) send(have.map((b) => ({ id: b.id, vi: p.vi[b.id] })));
-  let failed = 0;
+  const failedIds = [];
+  const onWait = (sec, name) => chrome.tabs.sendMessage(tabId, { type: 'philo:page-wait', sec, name }).catch(() => {});
   for (const chunk of C.pageChunks(todo)) {
     let batch = chunk;
     try {
@@ -291,7 +297,7 @@ async function translatePage({ url, title, blocks }, tabId) {
         const left = [];
         for (let j = 0; j < batch.length; j += size) {
           const group = batch.slice(j, j + size);
-          const r = await kymaChat(s, C.pageMessages({ title: p.title, glossary: s.glossary, blocks: group }), { json: true });
+          const r = await kymaChat(s, C.pageMessages({ title: p.title, glossary: s.glossary, blocks: group }), { json: true, onWait });
           const { map, missing } = C.mergeTranslations(group.map((b) => ({ id: b.id })), r.data, { strict: attempt < 2 });
           if (p.dead) return { ok: false, error: 'stopped' };
           Object.assign(p.vi, map);
@@ -300,15 +306,21 @@ async function translatePage({ url, title, blocks }, tabId) {
         }
         batch = left;
       }
-      failed += batch.length;
+      failedIds.push(...batch.map((b) => b.id));
       await savePage(url, p);
     } catch (e) {
+      if (p.dead) return { ok: false, error: 'stopped' };
+      failedIds.push(...batch.filter((b) => !C.goodVi(p.vi[b.id])).map((b) => b.id));
       chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: e.message }).catch(() => {});
       if (e instanceof KymaError && [401, 402, 403].includes(e.status)) break;
     }
   }
   await savePage(url, p);
-  if (failed) chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: `${failed} đoạn chưa dịch được (model trả bản lỗi). Bấm "Dịch lại" hoặc chọn model khác trong Cài đặt.` }).catch(() => {});
+  // Đánh dấu từng đoạn chưa dịch được ngay trên trang để người dùng bấm dịch lại riêng đoạn đó
+  if (failedIds.length) {
+    chrome.tabs.sendMessage(tabId, { type: 'philo:page-failed', ids: failedIds }).catch(() => {});
+    chrome.tabs.sendMessage(tabId, { type: 'philo:page-error', error: `${failedIds.length} đoạn chưa dịch được. Bấm "Thử lại" ngay dưới đoạn đó, hoặc chọn model khác trong Cài đặt.` }).catch(() => {});
+  }
   return { ok: true };
 }
 

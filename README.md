@@ -42,20 +42,21 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 
 Bạn trả thẳng cho Kyma theo mức dùng, hoặc dùng key Google Gemini (có gói miễn phí, tùy tài khoản Google). Philomath không thu gì và không có máy chủ riêng.
 
-| Việc | Model mặc định `gemini-3.5-flash-lite` |
-|---|---|
-| Dịch 5 phút video | khoảng 0,0115 USD (đo 27/11/2026) |
-| Dịch 30 phút video | khoảng 0,07 USD |
-| Xem lại video đã dịch | 0 USD |
+| Việc | `gemini-3.7-flash` (mặc định) | `gemini-3.5-flash-lite` (tiết kiệm) | Key Google Gemini |
+|---|---|---|---|
+| Dịch 1 giờ video | khoảng 0,36 USD | khoảng 0,12 USD | 0 USD (gói miễn phí, tùy tài khoản) |
+| Xem lại video đã dịch | 0 USD | 0 USD | 0 USD |
 
-Đo trên 10 câu khó của một video phỏng vấn (27/11/2026):
+Đo trên một video phỏng vấn 55 phút, 27/11/2026. Kyma đang giảm 50% giá `gemini-3.7-flash` tới 31/12/2026; từ 01/01/2027 khoảng 0,7 USD mỗi giờ video.
+
+Chấm 10 câu khó của cùng video (27/11/2026):
 
 | Model | Câu đúng ý | Phí so với mặc định |
 |---|---|---|
-| `gemini-3.5-flash-lite` (mặc định) | 8/10, đôi khi còn sót chữ tiếng Anh | 1× |
-| `gemini-3.7-flash` | 10/10, câu tự nhiên nhất | ~4× |
-| `gemini-3-flash` | 10/10 | ~7× |
-| `gpt-oss-120b` | 7/10 | ~0,9× |
+| `gemini-3.7-flash` (mặc định) | 10/10, câu tự nhiên nhất, xưng hô nhất quán | 1× |
+| `gemini-3.5-flash-lite` (tiết kiệm) | 9/10; xưng hô đôi khi lẫn; bài viết dài đôi khi trả bản mất dấu (Philomath tự dịch lại đoạn đó) | ~0,25× |
+| `gemini-3-flash` | 10/10 | ~1,7× |
+| `gpt-oss-120b` | 7/10 | ~0,2× |
 
 Trong Cài đặt còn có nút tải toàn bộ danh sách model của nhà cung cấp (DeepSeek, GPT, Claude…). Model chọn bị lỗi thì Philomath tự dùng model mặc định để vẫn dịch được.
 

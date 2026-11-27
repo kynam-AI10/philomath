@@ -3,7 +3,9 @@
 (function (root) {
   'use strict';
 
-  const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+  const DEFAULT_MODEL = 'gemini-3.7-flash';
+  // Model dự phòng khi model mặc định lỗi: rẻ, cùng nhà Gemini
+  const BACKUP_MODEL = 'gemini-3.5-flash-lite';
   // Link đăng ký Kyma (link giới thiệu của tác giả). Đổi ở đây là đổi cả trang Cài đặt.
   const KYMA_SIGNUP_URL = 'https://kymaapi.com/r/NAMLAN';
   /** Nhà cung cấp AI cho phần dịch và hỏi đáp (đều nhận yêu cầu kiểu OpenAI /chat/completions). */
@@ -15,9 +17,10 @@
   // Model gợi ý cho phần dịch. "Kiểm key" còn tải thêm toàn bộ model của nhà cung cấp.
   const MODELS = [
     // Đo 27/11/2026 trên 10 câu khó (tests/quality/model_probe.js); phí theo từ quy từ lần đo model mặc định
-    { id: 'gemini-3.5-flash-lite', provider: 'kyma', label: 'Gemini 3.5 Flash Lite · nhanh, rẻ (mặc định)', usdPerWord: 0.0115 / 903 },
-    { id: 'gemini-3.7-flash', provider: 'kyma', label: 'Gemini 3.7 Flash · câu tự nhiên nhất, đắt gấp ~4 lần', usdPerWord: 0.0478 / 903 },
-    { id: 'gemini-3-flash', provider: 'kyma', label: 'Gemini 3 Flash · chất lượng cao, đắt gấp ~7 lần', usdPerWord: 0.0815 / 903 },
+    // 3.7 Flash: giá đang giảm 50% tới 31/12/2026 (Kyma), từ 01/01/2027 khoảng gấp đôi
+    { id: 'gemini-3.7-flash', provider: 'kyma', label: 'Gemini 3.7 Flash · câu tự nhiên nhất, ít lỗi (mặc định)', usdPerWord: 0.0478 / 903 },
+    { id: 'gemini-3.5-flash-lite', provider: 'kyma', label: 'Gemini 3.5 Flash Lite · tiết kiệm, rẻ hơn ~4 lần, bài dài đôi khi lỗi', usdPerWord: 0.0115 / 903 },
+    { id: 'gemini-3-flash', provider: 'kyma', label: 'Gemini 3 Flash · chất lượng cao, đắt hơn ~1,7 lần', usdPerWord: 0.0815 / 903 },
     { id: 'gpt-oss-120b', provider: 'kyma', label: 'GPT-OSS 120B · rẻ nhất, câu kém mượt hơn', usdPerWord: 0.0103 / 903 },
     { id: 'gemini-flash-lite-latest', provider: 'gemini', label: 'Gemini Flash Lite (bản mới nhất) · nhanh (mặc định)', usdPerWord: 0 },
     { id: 'gemini-flash-latest', provider: 'gemini', label: 'Gemini Flash (bản mới nhất) · chất lượng cao hơn', usdPerWord: 0 },
@@ -29,7 +32,7 @@
   /** Lọc danh sách model trả về từ GET /models: chỉ giữ model chữ (bỏ embedding, giọng, ảnh, video…). */
   function chatModelIds(list, provider) {
     const arr = Array.isArray(list?.data) ? list.data : Array.isArray(list) ? list : [];
-    const bad = /embed|rerank|tts|speech|transcri|whisper|image|imagen|veo|video|audio|live|aqa|vision-exp|moderation|realtime/i;
+    const bad = /embed|rerank|tts|speech|transcri|whisper|image|imagen|veo|video|audio|live|aqa|vision-exp|moderation|realtime|computer-use|customtools/i;
     return [...new Set(arr
       .filter((m) => !m.type || m.type === 'language')
       .map((m) => String(m.id || '').replace(/^models\//, ''))
@@ -214,7 +217,61 @@
       const p = (n, w = 2) => String(n).padStart(w, '0');
       return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
     };
-    return sents.map((s, i) => [String(i + 1), `${ts(s.start)} --> ${ts(Math.max(s.end, s.start + 0.3))}`, ...(vi[s.id] ? [vi[s.id]] : []), s.src].join('\n')).join('\n\n') + '\n';
+    const blocks = [];
+    for (const s of sents) {
+      const end = Math.max(s.end, s.start + 0.3), dur = end - s.start;
+      const parts = vi[s.id] ? splitCue(vi[s.id], s.src, { dur }) : [{ vi: '', src: s.src, from: 0, to: 1 }];
+      for (const p of parts) {
+        blocks.push([String(blocks.length + 1), `${ts(s.start + p.from * dur)} --> ${ts(s.start + p.to * dur)}`, ...(p.vi ? [p.vi] : []), p.src].join('\n'));
+      }
+    }
+    return blocks.join('\n\n') + '\n';
+  }
+
+  /* ---------- Câu phụ đề quá dài: chia làm 2–3 phần hiện nối tiếp ---------- */
+
+  // Tìm chỗ ngắt gần vị trí pos: ưu tiên sau dấu chấm, rồi dấu phẩy, rồi khoảng trắng; không ngắt trong ngoặc
+  function cutAt(text, pos, min) {
+    const span = Math.max(12, Math.round(text.length * 0.2));
+    let best = -1, bestScore = Infinity;
+    for (let i = Math.max(min + 1, pos - span); i < Math.min(text.length - 1, pos + span); i++) {
+      if (text[i] !== ' ') continue;
+      const before = text.slice(0, i);
+      if ((before.match(/\(/g) || []).length > (before.match(/\)/g) || []).length) continue;
+      const rank = /[.!?…]$/.test(before) ? 0 : /[,;:)]$/.test(before) ? 1 : 2;
+      const score = rank * span + Math.abs(i - pos);
+      if (score < bestScore) { bestScore = score; best = i; }
+    }
+    return best;
+  }
+  function cutText(text, fracs) {
+    const parts = [];
+    let start = 0;
+    for (const f of fracs) {
+      const p = cutAt(text, Math.round(text.length * f), start + 8);
+      if (p <= start) continue;
+      parts.push(text.slice(start, p).trim());
+      start = p + 1;
+    }
+    parts.push(text.slice(start).trim());
+    return parts.filter(Boolean);
+  }
+  /** Câu Việt dài hơn maxChars (khoảng 2 dòng phụ đề) chia làm 2–3 phần, mỗi phần hiện ít nhất 1,2 giây.
+   *  Trả [{vi, src, from, to}], from/to là tỉ lệ thời lượng câu (0–1). Câu tiếng Anh chia theo cùng tỉ lệ. */
+  function splitCue(vi, src, { maxChars = 110, dur = Infinity } = {}) {
+    vi = String(vi || ''); src = String(src || '');
+    const one = [{ vi, src, from: 0, to: 1 }];
+    const n = Math.min(3, Math.ceil(vi.length / maxChars), Math.floor(dur / 1.2));
+    if (n < 2) return one;
+    const viParts = cutText(vi, Array.from({ length: n - 1 }, (_, k) => (k + 1) / n));
+    if (viParts.length < 2) return one;
+    const total = viParts.reduce((a, p) => a + p.length, 0);
+    let acc = 0;
+    const bounds = viParts.map((p) => { const from = acc / total; acc += p.length; return [from, acc / total]; });
+    bounds[bounds.length - 1][1] = 1;
+    const srcParts = cutText(src, bounds.slice(0, -1).map((b) => b[1]));
+    const sameCount = srcParts.length === viParts.length;
+    return viParts.map((v, k) => ({ vi: v, src: sameCount ? srcParts[k] : src, from: bounds[k][0], to: bounds[k][1] }));
   }
 
   function round2(x) { return Math.round(x * 100) / 100; }
@@ -346,7 +403,8 @@
       'Một câu dài có thể bị chia thành nhiều mẩu liên tiếp: mỗi mẩu chỉ dịch đúng phần nghĩa của chính nó, không dồn ý của mẩu sau vào mẩu trước, không lặp lại phần đã dịch ở mẩu bên cạnh; đọc nối các mẩu phải thành câu trôi chảy và đúng nghĩa gốc (giữ đủ các từ chỉ mức độ như "one of" = "một trong những").',
       'Từ tiếng Anh thông dụng (product, cloud, founder, deploy, niche, software…) phải dịch sang tiếng Việt dễ hiểu; chỉ giữ nguyên tên riêng và các thuật ngữ trong danh sách giữ nguyên.',
       'Phần trong ngoặc đơn giữa câu là lời xen ngắn của người khác: dịch và giữ trong ngoặc, đúng vị trí.',
-      'Xưng hô cố định suốt video: người nói xưng "tôi"; gọi người đối diện là "anh" (hoặc "chị" nếu rõ là nữ), gọi khán giả là "bạn". Không dùng "em", không đổi cách xưng hô giữa các câu.',
+      'Xưng hô cố định suốt video: người nói xưng "tôi"; gọi người đối diện là "anh" (hoặc "chị" nếu rõ là nữ), gọi khán giả là "bạn". Không dùng "em", không đổi cách xưng hô giữa các câu. "You" nói chung (không chỉ riêng ai, như "you will want…", "you have to…") dịch là "bạn" hoặc lược đi, không dùng "anh"; trong một câu không trộn "anh" với "bạn".',
+      'Lời nói tự nhiên có câu nói dở, lặp từ, tự sửa giữa chừng (vd. "You will want… I think the answer is…", "And you… So, you said…", "I, I, I think") và cụm đệm (you know, I mean, like, kind of, sort of, basically khi chỉ để đệm): bỏ phần nói dở và cụm đệm, chỉ dịch câu người nói thật sự muốn nói. Không dịch "you know" thành "bạn biết đấy", không viết "Và anh... Vậy,".',
       'Viết hoa chữ đầu mẩu nào bắt đầu một câu mới, thêm dấu câu hợp lý. Bỏ các ký hiệu như ">>", "[Music]" và từ đệm vô nghĩa (um, uh, mhm, mmm).',
       VI_ONLY,
       'Dịch từng câu theo id, không gộp, không bỏ câu, không thêm giải thích.',
@@ -448,7 +506,7 @@
   }
 
   const api = {
-    DEFAULT_MODEL, MODELS, PROVIDERS, KYMA_SIGNUP_URL, modelsFor, chatModelIds, hasChatKey, chatProviderName, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, pageChunks, dropBackchannel, groupSentences, findAt, nextBatch, bufferAhead,
+    DEFAULT_MODEL, BACKUP_MODEL, MODELS, splitCue, PROVIDERS, KYMA_SIGNUP_URL, modelsFor, chatModelIds, hasChatKey, chatProviderName, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, pageChunks, dropBackchannel, groupSentences, findAt, nextBatch, bufferAhead,
     parseGlossary, glossaryToText, glossaryForPrompt, fmtTime, parseTime, contextMessages, translateMessages,
     qaMessages, pageMessages, parseJsonLoose, mergeTranslations, goodVi, cleanVi, fixTimings, toSrt, estimateUsd, countWords, speechRate, extractTimestamps,
   };

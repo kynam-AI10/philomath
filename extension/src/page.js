@@ -103,7 +103,7 @@
   function render(id, text) {
     const b = blocks[id - 1];
     if (!b) return;
-    vi[id] = text;
+    if (text) vi[id] = text;
     if (!b.viEl) {
       const last = b.nodes[b.nodes.length - 1];
       // Chèn sau nút cuối của đoạn; ra khỏi thẻ liên kết để bản dịch không thành link
@@ -118,15 +118,41 @@
       anchor.parentNode.insertBefore(v, anchor.nextSibling);
       b.viEl = v;
       // Đánh dấu chữ gốc đã có bản dịch (chế độ "Chỉ tiếng Việt" chỉ ẩn phần này)
+      b.srcEls = [];
       for (const tn of b.nodes) {
         if (!tn.parentNode || tn.parentNode.classList?.contains('philo-src')) continue;
         const w = document.createElement('span');
         w.className = 'philo-src';
         tn.parentNode.insertBefore(w, tn);
         w.appendChild(tn);
+        b.srcEls.push(w);
       }
     }
+    if (text) { b.viEl.classList.remove('philo-vi-fail'); (b.srcEls || []).forEach((w) => w.classList.remove('philo-keep')); }
     b.viEl.textContent = text;
+  }
+
+  // Đoạn model không dịch được: hiện dòng báo ngay dưới đoạn, bấm thì chỉ dịch lại đoạn đó
+  function markFailed(id) {
+    const b = blocks[id - 1];
+    if (!b || vi[id]) return;
+    render(id, '');
+    b.viEl.classList.add('philo-vi-fail');
+    (b.srcEls || []).forEach((w) => w.classList.add('philo-keep')); // "Chỉ tiếng Việt" vẫn hiện chữ gốc của đoạn chưa dịch
+    b.viEl.innerHTML = '';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'philo-retry';
+    btn.textContent = 'Chưa dịch được đoạn này · Thử lại';
+    btn.addEventListener('click', () => {
+      b.viEl.classList.remove('philo-vi-fail');
+      b.viEl.textContent = 'đang dịch lại…';
+      sent.delete(id);
+      enqueue([id]);
+    });
+    b.viEl.appendChild(btn);
+    delete vi[id];
+    status();
   }
 
   /* ---------- Gửi dịch: phần đang nhìn trước ---------- */
@@ -159,6 +185,8 @@
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === 'philo:page-batch') { msg.items.forEach((it) => render(it.id, it.vi)); status(); chrome.runtime.sendMessage({ type: 'philo:page-update' }).catch(() => {}); }
     if (msg.type === 'philo:page-error') stEl.textContent = 'lỗi: ' + msg.error;
+    if (msg.type === 'philo:page-wait') stEl.textContent = `${msg.name || 'Nhà cung cấp AI'} đang giới hạn số lần gọi, Philomath chờ khoảng ${msg.sec} giây rồi dịch tiếp…`;
+    if (msg.type === 'philo:page-failed') (msg.ids || []).forEach(markFailed);
     if (msg.type === 'philo:get-state') { reply({ ok: true, kind: 'page', url: location.href, title: document.title, blocks: blocks.map((b) => b.src), vi }); return; }
     if (msg.type === 'philo:scroll-to') { (blocks[msg.id - 1]?.viEl || blocks[msg.id - 1]?.nodes[0]?.parentElement)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); reply({ ok: true }); }
   });

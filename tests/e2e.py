@@ -391,7 +391,7 @@ with sync_playwright() as pw:
     ext_call(PG_INJECT, pg_id)
     pg.wait_for_function("document.querySelectorAll('.philo-vi-block').length >= 7", timeout=30000)
     pg.wait_for_timeout(1500)
-    n = pg.locator(".philo-vi-block").count()
+    n = pg.locator(".philo-vi-block:not(.philo-vi-fail)").count()
     check("Trang <br><br>: tách đủ 8 đoạn, dịch 7 (1 đoạn cố ý bị bỏ sót)", n == 7, f"{n} bản dịch")
     check("Trang <br><br>: bản Việt nằm ngay sau đúng đoạn của nó", pg.evaluate(PG_ORDER_JS))
     body0 = pg.evaluate("document.body.innerText")
@@ -402,6 +402,16 @@ with sync_playwright() as pw:
         st = pg.inner_text(".philo-bar-st")
         check("Đoạn model bỏ sót mãi: dừng sau số lần thử có hạn (không gọi lại không dừng) và báo trên thanh",
               "chưa dịch được" in st and stats["page"] - p0 <= 6, f"{stats['page'] - p0} lần gọi | {st[:90]}")
+        mark = pg.evaluate("(() => { const b = [...document.querySelectorAll('.philo-vi-fail')]; return b.map((v) => v.querySelector('.philo-retry')?.textContent || ''); })()")
+        check("Đoạn chưa dịch được: có dòng 'Thử lại' ngay dưới đoạn đó (chỉ đoạn đó)", len(mark) == 1 and "Thử lại" in mark[0], json.dumps(mark, ensure_ascii=False))
+        p1 = stats["page"]
+        pg.click(".philo-vi-fail .philo-retry")
+        for _ in range(20):
+            if stats["page"] > p1: break
+            pg.wait_for_timeout(250)
+        pg.wait_for_timeout(2500)
+        check("Bấm 'Thử lại' dưới đoạn: chỉ gửi lại đúng đoạn đó, rồi báo lại nếu vẫn lỗi",
+              1 <= stats["page"] - p1 <= 3 and pg.evaluate("document.querySelectorAll('.philo-vi-fail .philo-retry').length") == 1, f"{stats['page'] - p1} lần gọi")
     check("Bản dịch lẫn chữ Trung được dịch lại / làm sạch", not re.search(r"[㐀-鿿]", body0) and (REAL_KEY or stats["cjk_sent"] == 1))
     check("Đoạn có chú thích chữ xám: bản Việt không nằm trong thẻ <font color>", pg.evaluate("[...document.querySelectorAll('.philo-vi-block')].every((v) => !v.closest('font[color]'))"))
     check("Bản dịch không nằm trong liên kết", pg.evaluate("[...document.querySelectorAll('.philo-vi-block')].every((v) => !v.closest('a'))"))
@@ -442,7 +452,7 @@ with sync_playwright() as pw:
         r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
         fb = ext_call("async () => (await chrome.storage.local.get('modelFallback')).modelFallback")
         check("Model chọn bị lỗi: tự dùng model mặc định, vẫn trả lời, ghi lại để báo người dùng",
-              bool(r.get("ok")) and stats["auth"][n0:n0 + 2] == ["test-key@kyma:broken-model", "test-key@kyma:gemini-3.5-flash-lite"] and fb and fb.get("used") == "gemini-3.5-flash-lite",
+              bool(r.get("ok")) and stats["auth"][n0:n0 + 2] == ["test-key@kyma:broken-model", "test-key@kyma:gemini-3.7-flash"] and fb and fb.get("used") == "gemini-3.7-flash",
               json.dumps(stats["auth"][n0:]) + " | " + json.dumps(fb, ensure_ascii=False)[:120])
         opts.reload(); opts.wait_for_selector("#key", state="attached"); opts.wait_for_timeout(500)
         check("Cài đặt: báo model đã chọn từng bị lỗi", "broken-model" in opts.inner_text("#modelNote"), opts.inner_text("#modelNote")[:100])

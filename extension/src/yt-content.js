@@ -221,7 +221,11 @@
     }
     if (msg.type === 'philo:status' && st && msg.videoId === st.videoId) {
       if (msg.state === 'error') toast('Philomath: ' + msg.error, 8000);
-      if (msg.state === 'done') { st.done = msg.done; st.cost = msg.cost ?? st.cost; setChip(`Philomath: đã dịch xong ${msg.total} câu · ${(st.cost || 0).toFixed(4)} USD`, 5000); }
+      if (msg.state === 'done') {
+        st.done = msg.done; st.cost = msg.cost ?? st.cost;
+        const costTxt = settings.provider === 'gemini' ? 'Google Gemini, không tính phí ở đây' : `${(st.cost || 0).toFixed(4)} USD`;
+        setChip(`Philomath: đã dịch xong ${msg.total} câu · ${costTxt}`, 5000);
+      }
     }
     if (msg.type === 'philo:get-state') {
       reply(st ? { ok: true, kind: 'video', videoId: st.videoId, title: st.title, sents: st.sents, vi: st.vi, active: st.active,
@@ -286,9 +290,20 @@
     if (i < 0) { overlay.style.display = 'none'; return; }
     const s = st.sents[i];
     const vi = st.vi[s.id];
+    // Câu dài hơn khoảng 2 dòng: chia làm 2–3 phần hiện nối tiếp, theo thời gian đã trôi trong câu
+    let en = s.src, viTxt = vi;
+    if (vi) {
+      if (st.cue?.id !== s.id || st.cue.vi !== vi) st.cue = { id: s.id, vi, parts: C.splitCue(vi, s.src, { dur: s.end - s.start }) };
+      const parts = st.cue.parts;
+      if (parts.length > 1) {
+        const f = (t - s.start) / Math.max(0.1, s.end - s.start);
+        const p = parts.find((x) => f < x.to) || parts[parts.length - 1];
+        en = p.src; viTxt = p.vi;
+      }
+    }
     overlay.style.display = 'block';
-    overlay.querySelector('.philo-en').textContent = s.src;
-    overlay.querySelector('.philo-vi').textContent = vi || '…';
+    overlay.querySelector('.philo-en').textContent = en;
+    overlay.querySelector('.philo-vi').textContent = viTxt || '…';
     overlay.classList.toggle('philo-pending', !vi);
   }
 
