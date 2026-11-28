@@ -150,6 +150,7 @@ $('redo').onclick = async () => {
   if (!state || state.kind !== 'video') return;
   if (!confirm('Xóa bản dịch đã lưu của video này và dịch lại từ đầu (tốn phí lại)?')) return;
   await chrome.runtime.sendMessage({ type: 'philo:retranslate', videoId: state.videoId });
+  state.vi = {}; renderLines(); // bỏ ngay bản dịch cũ trên khung học, để xuất phụ đề lúc này không trộn bản cũ
   await chrome.tabs.sendMessage(tabId, { type: 'philo:restart' }).catch(() => {});
   setTimeout(refresh, 1500);
 };

@@ -65,33 +65,48 @@ class KymaError extends Error {
   constructor(msg, status) { super(msg); this.status = status; }
 }
 
-async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, noFallback = false, onWait = null } = {}) {
+const REQ_TIMEOUT = 150000; // một lần gọi quá 150 giây thì coi là treo, báo lỗi và thử lại
+async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, noFallback = false, onWait = null, cancel = null } = {}) {
   const c = s.chat || chatCfg(s);
   if (!c.key) throw new KymaError(`Chưa nhập key ${c.name}. Mở Cài đặt của Philomath để dán key.`, 401);
   const models = [model || c.model, noFallback ? '' : c.fallback].filter((m, i, a) => m && a.indexOf(m) === i);
   let lastErr;
+  const dailyHit = new Set(); // chỉ coi là "hết lượt trong ngày" khi mọi model đều hết, không phải chỉ model cuối
   for (const m of models) {
-    for (const wait of c.waits) {
+    for (const wait0 of c.waits) {
+      // Nhà cung cấp gợi ý thời gian chờ ("retry in 39s" / Retry-After) thì chờ đủ lâu, tối đa 60 giây
+      const wait = wait0 ? Math.max(wait0, Math.min(60000, lastErr?.retryMs || 0)) : 0;
       if (wait) {
         // Đang chờ vì nhà cung cấp giới hạn số lần gọi (429): báo cho người dùng thay vì đứng yên
         if (onWait && lastErr?.status === 429) try { onWait(Math.round(wait / 1000), c.name); } catch (e) { /* bỏ qua */ }
         await sleep(wait);
       }
+      // Người dùng đã tắt VI / bấm "Dịch lại": không gửi thêm yêu cầu nào cho lượt này
+      if (cancel?.()) throw new KymaError('Đã dừng', 499);
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), REQ_TIMEOUT);
       try {
         const r = await fetch(`${c.base}/chat/completions`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${c.key}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ model: m, messages, max_tokens, temperature: 0.2 }),
+          signal: ac.signal,
         });
         const body = await r.text();
+        clearTimeout(timer);
         if (r.status === 401 || r.status === 403) throw new KymaError(kymaMessage(r.status, body, c.name), r.status);
+        // Google trả 400 (không phải 401) khi key sai: dừng ngay, không thử lại cả video
+        if (r.status === 400 && /API_KEY_INVALID|API key not valid/i.test(body)) throw new KymaError(`Key ${c.name} không đúng. Kiểm lại trong Cài đặt.`, 401);
         if (r.status === 402) throw new KymaError(kymaMessage(402, body, c.name), 402);
         if (r.status === 429 || r.status >= 500) {
           lastErr = new KymaError(kymaMessage(r.status, body, c.name, m), r.status);
+          const hint = Number(r.headers.get('retry-after')) || Number((body.match(/retry in (\d+(?:\.\d+)?)\s*s/i) || [])[1]) || 0;
+          if (hint) lastErr.retryMs = hint * 1000;
           // Hết lượt gọi trong ngày (gói miễn phí Gemini): chờ vài giây không ích gì, sang model dự phòng ngay
-          if (r.status === 429 && /per.?day|daily/i.test(body)) {
+          if (r.status === 429 && c.provider === 'gemini' && /per.?day|daily/i.test(body)) {
             lastErr = new KymaError(`${c.name} báo đã hết lượt gọi miễn phí trong ngày của model ${m}. Chọn model khác trong Cài đặt, chờ sang ngày mai, hoặc dùng Kyma.`, 429);
             lastErr.daily = true;
+            dailyHit.add(m);
             break;
           }
           continue;
@@ -109,11 +124,13 @@ async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, 
         else if (d.model && !sameModel(m, d.model)) noteFallback(m, d.model, `${c.name} không có model ${m} nên đã trả lời bằng ${d.model}`);
         return { text, cost, model: m, data };
       } catch (e) {
+        clearTimeout(timer);
         if (e instanceof KymaError && [401, 402, 403].includes(e.status)) throw e;
-        lastErr = e;
+        lastErr = e?.name === 'AbortError' ? new KymaError(`${c.name} không trả lời sau ${REQ_TIMEOUT / 1000} giây (model ${m}). Philomath sẽ thử lại.`, 0) : e;
       }
     }
   }
+  if (lastErr?.daily && dailyHit.size < models.length) lastErr.daily = false; // model khác chỉ lỗi tạm: chưa phải dừng hẳn
   throw lastErr || new KymaError(`Không gọi được ${c.name}`, 0);
 }
 
@@ -129,11 +146,15 @@ function noteFallback(wanted, used, err) {
   chrome.storage.local.set({ modelFallback: { wanted, used, error: String(err?.message || err || ''), at: Date.now() } }).catch(() => {});
 }
 
-async function addUsage(usd) {
-  if (!usd) return;
-  const k = 'usage:' + new Date().toISOString().slice(0, 7);
-  const { [k]: u } = await chrome.storage.local.get(k);
-  await chrome.storage.local.set({ [k]: { usd: (u?.usd || 0) + usd, calls: (u?.calls || 0) + 1 } });
+let usageQ = Promise.resolve(); // cộng phí lần lượt: hai lô xong cùng lúc không ghi đè nhau
+function addUsage(usd) {
+  if (!usd) return Promise.resolve();
+  usageQ = usageQ.then(async () => {
+    const k = 'usage:' + new Date().toISOString().slice(0, 7);
+    const { [k]: u } = await chrome.storage.local.get(k);
+    await chrome.storage.local.set({ [k]: { usd: (u?.usd || 0) + usd, calls: (u?.calls || 0) + 1 } });
+  }).catch(() => {});
+  return usageQ;
 }
 
 /* ---------------- Dịch video: hàng đợi ---------------- */
@@ -163,30 +184,41 @@ async function saveRecord(job) {
 
 function notify(job, msg) {
   if (job.dead) return;
-  for (const tabId of job.tabs) chrome.tabs.sendMessage(tabId, msg).catch(() => job.tabs.delete(tabId));
+  // Tab đã rời trang (F5, sang trang khác): bỏ tab đó; không còn tab nào xem thì dừng, không dịch tốn tiền cho ai
+  for (const tabId of job.tabs) chrome.tabs.sendMessage(tabId, msg).catch(() => { job.tabs.delete(tabId); if (!job.tabs.size) job.stopped = true; });
   chrome.runtime.sendMessage(msg).catch(() => {});
 }
 
+const creating = new Map(); // videoId → lời hứa tạo job: hai lệnh start cùng lúc dùng chung một job
 async function startJob({ videoId, title, sents, position }, tabId) {
   const s = await getSettings();
   let job = jobs.get(videoId);
+  if (job && !job.sents.length && sents?.length) { job.stopped = true; job.dead = true; jobs.delete(videoId); job = null; } // job rỗng cũ: thay
   if (!job) {
-    const rec = await loadRecord(videoId);
-    job = {
-      videoId, title: title || rec?.title || '', sents: rec?.sents?.length ? rec.sents : sents, vi: rec?.vi || {},
-      ctx: rec?.ctx || null, model: s.chat.model, cost: rec?.cost || 0, position: position || 0, inflight: new Set(),
-      tabs: new Set(), running: 0, stopped: false, error: null, startedAt: Date.now(),
-    };
-    jobs.set(videoId, job);
+    if (!creating.has(videoId)) creating.set(videoId, (async () => {
+      const rec = await loadRecord(videoId);
+      const sn = rec?.sents?.length ? rec.sents : (sents || []);
+      if (!sn.length) return null; // chưa có câu nào (trang còn đang lấy phụ đề): không tạo job rỗng
+      const j = {
+        videoId, title: title || rec?.title || '', sents: sn, vi: rec?.vi || {},
+        ctx: rec?.ctx || null, model: s.chat.model, cost: rec?.cost || 0, position: position || 0, inflight: new Set(),
+        tabs: new Set(), running: 0, stopped: false, error: null, startedAt: Date.now(),
+      };
+      jobs.set(videoId, j);
+      return j;
+    })().finally(() => creating.delete(videoId)));
+    job = await creating.get(videoId);
+    if (!job) return { ok: false, error: 'Chưa có phụ đề để dịch.' };
   }
   job.stopped = false;
+  job.fatal = false;
   job.gaveUp = new Set(); // bật VI lại thì cho các câu từng bỏ cuộc một cơ hội nữa
   job.position = position ?? job.position;
   if (tabId) job.tabs.add(tabId);
   const total = job.sents.length;
   const done = Object.keys(job.vi).length;
   notify(job, { type: 'philo:batch', videoId, items: Object.entries(job.vi).map(([id, vi]) => ({ id: Number(id), vi })), done, total, cached: done > 0 });
-  if (done >= total) { notify(job, { type: 'philo:status', videoId, state: 'done', done, total, cost: job.cost }); return { ok: true, cached: true, done, total }; }
+  if (done >= total) { notify(job, { type: 'philo:status', videoId, state: 'done', done, total, cost: job.cost }); return { ok: true, cached: true, done, total, sents: job.sents }; }
   pump(job);
   return { ok: true, done, total, sents: job.sents };
 }
@@ -241,7 +273,7 @@ async function runBatch(job, s, batch) {
     try {
       // Nhà cung cấp bắt chờ (429): báo lên chip trên video thay vì đứng yên không nói gì
       const onWait = (sec, name) => notify(job, { type: 'philo:status', videoId: job.videoId, state: 'wait', sec, name });
-      const r = await kymaChat(s, C.translateMessages({ title: job.title, ctx: job.ctx, glossary: s.glossary, prev, batch: todo }), { json: true, onWait });
+      const r = await kymaChat(s, C.translateMessages({ title: job.title, ctx: job.ctx, glossary: s.glossary, prev, batch: todo }), { json: true, onWait, cancel: () => job.stopped || job.dead });
       job.cost += r.cost;
       job.model = r.model; // model thật đã dịch (kể cả khi phải dùng model dự phòng), để tên file phụ đề ghi đúng
       const { map, missing } = C.mergeTranslations(todo, r.data, { strict: attempt < 2, video: true });
@@ -251,15 +283,19 @@ async function runBatch(job, s, batch) {
       todo = todo.filter((x) => missing.includes(x.id));
       job.error = null;
     } catch (e) {
+      if (e instanceof KymaError && e.status === 499) break; // lượt này đã bị dừng: im lặng thoát, không đè câu báo lỗi thật
       job.error = e.message;
       // Lỗi key / hết tiền / hết lượt trong ngày: thử lại không ích gì, dừng và để câu báo lỗi đứng yên trên video
       const fatal = e instanceof KymaError && ([401, 402, 403].includes(e.status) || e.daily);
       notify(job, { type: 'philo:status', videoId: job.videoId, state: 'error', error: e.message, fatal });
-      if (fatal) { job.stopped = true; break; }
+      if (fatal) { job.stopped = true; job.fatal = true; break; }
     }
   }
   // Hết 3 lần mà vẫn thiếu (model bỏ câu, trả bản lỗi, hay mạng lỗi): không cho hàng đợi lấy lại mãi, tránh gọi tốn phí không dừng
-  if (todo.length && !job.stopped) { job.gaveUp ||= new Set(); todo.forEach((x) => job.gaveUp.add(x.id)); }
+  if (todo.length && !job.stopped) {
+    job.gaveUp ||= new Set(); todo.forEach((x) => job.gaveUp.add(x.id));
+    notify(job, { type: 'philo:status', videoId: job.videoId, state: 'skipped', skipped: job.gaveUp.size });
+  }
   if (!job.dead) await saveRecord(job); // job đã bị "Dịch lại" xóa thì không ghi đè bản mới
 }
 
@@ -307,6 +343,7 @@ async function translatePage({ url, title, blocks }, tabId) {
   const markFailed = (ids) => { if (ids.length && !p.dead) chrome.tabs.sendMessage(tabId, { type: 'philo:page-failed', ids }).catch(() => {}); };
   const chunks = C.pageChunks(todo);
   for (let ci = 0; ci < chunks.length; ci++) {
+    if (!(await chrome.tabs.get(tabId).catch(() => null))) return { ok: false, error: 'stopped' }; // tab đã đóng: không dịch tiếp tốn phí
     let batch = chunks[ci];
     try {
       // Lần 1 dịch cả lô; đoạn bị thiếu, mất dấu hoặc lẫn chữ Trung thì dịch lại theo nhóm nhỏ 5 đoạn, rồi từng đoạn một
@@ -315,7 +352,7 @@ async function translatePage({ url, title, blocks }, tabId) {
         const left = [];
         for (let j = 0; j < batch.length; j += size) {
           const group = batch.slice(j, j + size);
-          const r = await kymaChat(s, C.pageMessages({ title: p.title, glossary: s.glossary, blocks: group }), { json: true, onWait });
+          const r = await kymaChat(s, C.pageMessages({ title: p.title, glossary: s.glossary, blocks: group }), { json: true, onWait, cancel: () => p.dead });
           const { map, missing } = C.mergeTranslations(group.map((b) => ({ id: b.id })), r.data, { strict: attempt < 2 });
           if (p.dead) return { ok: false, error: 'stopped' };
           Object.assign(p.vi, map);
@@ -505,7 +542,7 @@ async function listenChunk(msg) {
     chrome.runtime.sendMessage({ type: 'philo:listen-update', tabId: msg.tabId }).catch(() => {});
   } catch (e) {
     chrome.tabs.sendMessage(msg.tabId, { type: 'philo:listen-line', src: '', vi: 'Lỗi: ' + e.message, lag: null }).catch(() => {});
-    if (e instanceof KymaError && [401, 402, 403].includes(e.status)) listenStop(msg.tabId);
+    if (e instanceof KymaError && ([401, 402, 403].includes(e.status) || e.daily)) listenStop(msg.tabId);
   }
 }
 
@@ -522,10 +559,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (!job) return { ok: false, restart: true };
         job.position = msg.position;
         if (tabId) job.tabs.add(tabId);
+        if (job.stopped && !job.fatal && !job.dead) job.stopped = false; // bị dừng vì tab khác tắt / rời trang: tab này vẫn xem
         pump(job);
         return { ok: true, done: Object.keys(job.vi).length, total: job.sents.length };
       }
-      case 'philo:stop': { const job = jobs.get(msg.videoId); if (job) job.stopped = true; return { ok: true }; }
+      case 'philo:stop': {
+        // Chỉ bỏ tab vừa tắt VI; tab khác còn xem cùng video thì vẫn dịch tiếp
+        const job = jobs.get(msg.videoId);
+        if (job) { if (tabId) job.tabs.delete(tabId); if (!tabId || !job.tabs.size) job.stopped = true; }
+        return { ok: true };
+      }
       case 'philo:record': return { ok: true, rec: jobs.get(msg.videoId) ? { ...(await loadRecord(msg.videoId)), ...pick(jobs.get(msg.videoId)) } : await loadRecord(msg.videoId) };
       case 'philo:retranslate': {
         const old = jobs.get(msg.videoId);
@@ -573,7 +616,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   return true;
 });
 
-function pick(job) { return { title: job.title, sents: job.sents, vi: job.vi, ctx: job.ctx, cost: job.cost }; }
+function pick(job) { return { title: job.title, sents: job.sents, vi: job.vi, ctx: job.ctx, cost: job.cost, model: job.model }; }
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   for (const job of jobs.values()) {

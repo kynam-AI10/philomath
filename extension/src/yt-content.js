@@ -152,9 +152,12 @@
     return C.groupSentences(C.json3ToWords({ events }));
   }
 
+  let startGen = 0; // mỗi lần bấm VI một số lượt mới: lượt cũ (đã tắt, hoặc bấm lại) tự bỏ sau mỗi bước chờ
   async function start() {
     const videoId = currentVideoId();
     if (!videoId || !ensureUI()) return;
+    const gen = ++startGen;
+    const live = () => st && st.active && st.videoId === videoId && gen === startGen;
     if (!C.hasChatKey(settings) && !C.hasChatKey((await chrome.storage.local.get('settings')).settings)) {
       toast(`Philomath chưa có key ${C.chatProviderName(settings)}. Bấm biểu tượng Philomath → Cài đặt để dán key.`);
       chrome.runtime.sendMessage({ type: 'philo:open-options' }).catch(() => {});
@@ -165,7 +168,7 @@
     document.documentElement.classList.add('philo-active');
     setChip('Philomath: đang lấy phụ đề tiếng Anh…');
     const cap = await getEnglishCaptions(videoId);
-    if (!st || st.videoId !== videoId) return;
+    if (!live()) return;
     if (!cap || cap.none || cap.failed) {
       stop(true);
       toast(cap?.none
@@ -174,6 +177,7 @@
       return;
     }
     const info = await askMain('get-tracks');
+    if (!live()) return;
     st.title = info?.title || document.title.replace(/ - YouTube$/, '');
     st.sents = parseCaptions(cap);
     if (!st.sents.length) { stop(true); toast('Phụ đề trống. Thử bật CC rồi bấm VI lần nữa.'); return; }
@@ -184,7 +188,10 @@
     st.startedVideoTime = video()?.currentTime || 0;
     setChip(`Philomath: đang dịch ${st.total} câu${est != null ? ` · ước tính ~${est.toFixed(3)} USD` : ''}`);
     const r = await chrome.runtime.sendMessage({ type: 'philo:start', videoId, title: st.title, sents: st.sents, position: video()?.currentTime || 0 });
-    if (r && r.sents && r.sents.length && r.sents.length !== st.sents.length) { st.sents = r.sents; st.total = r.sents.length; }
+    if (!live()) return;
+    // Luôn dùng danh sách câu của bản dịch đã lưu (bản cũ có thể gom câu khác bản này)
+    if (r && r.sents && r.sents.length) { st.sents = r.sents; st.total = r.sents.length; }
+    st.started = true;
     if (r && !r.ok) { toast('Philomath: ' + (r.error || 'lỗi')); }
     if (settings.dub) dubOn();
     startLoop();
@@ -211,7 +218,7 @@
         if (!had && st.idx >= 0 && st.sents[st.idx]?.id === it.id) logShown(st.sents[st.idx]);
       }
       st.done = msg.done; st.total = msg.total || st.total; st.cost = msg.cost ?? st.cost;
-      if (msg.items.length) st.note = ''; // dịch tiếp được rồi: bỏ dòng báo chờ / lỗi trên chip
+      if (msg.items.length && !st.fatal) st.note = ''; // dịch tiếp được rồi: bỏ dòng báo chờ / lỗi trên chip
       st.lastBatchAt = performance.now();
       if (st.firstAt == null && msg.items.length) {
         st.firstAt = performance.now();
@@ -222,16 +229,19 @@
     }
     if (msg.type === 'philo:status' && st && msg.videoId === st.videoId) {
       // Chip giữ dòng báo (đang chờ / lỗi) cho tới khi dịch tiếp được, không để người dùng thấy đứng yên mà không rõ vì sao
-      if (msg.state === 'wait') { st.note = `${msg.name || 'Nhà cung cấp AI'} đang giới hạn số lần gọi, chờ ${msg.sec} giây`; updateChip(); }
+      // Lỗi chí mạng (key, hết tiền, hết lượt trong ngày) giữ nguyên trên chip, lô khác về sau không xóa được
+      if (msg.state === 'wait' && !st.fatal) { st.note = `${msg.name || 'Nhà cung cấp AI'} đang giới hạn số lần gọi, chờ ${msg.sec} giây`; updateChip(); }
       if (msg.state === 'error') {
         toast('Philomath: ' + msg.error, msg.fatal ? 20000 : 8000);
-        st.note = msg.fatal ? 'đã dừng: ' + msg.error : 'gặp lỗi, đang thử lại';
+        if (msg.fatal) st.fatal = true;
+        if (msg.fatal || !st.fatal) st.note = msg.fatal ? `đã dừng: ${msg.error} Sửa xong thì tắt rồi bật VI.` : 'gặp lỗi, đang thử lại';
         updateChip();
       }
+      if (msg.state === 'skipped') { st.skipped = msg.skipped; if (!st.fatal) st.note = ''; updateChip(); }
       if (msg.state === 'done') {
         st.done = msg.done; st.cost = msg.cost ?? st.cost;
         const costTxt = settings.provider === 'gemini' ? 'Google Gemini, không tính phí ở đây' : `${(st.cost || 0).toFixed(4)} USD`;
-        if (msg.missing) setChip(`Philomath: dịch được ${msg.done}/${msg.total} câu · ${msg.missing} câu chưa dịch được, tắt rồi bật VI để thử lại · ${costTxt}`);
+        if (msg.missing) { st.skipped = msg.missing; if (!st.fatal) st.note = ''; updateChip(); }
         else setChip(`Philomath: đã dịch xong ${msg.total} câu · ${costTxt}`, 5000);
       }
     }
@@ -253,9 +263,10 @@
     const v = video();
     const doneIds = new Set(Object.keys(st.vi).map(Number));
     const ahead = C.bufferAhead(st.sents, doneIds, v?.currentTime || 0);
-    const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
-    if (pct >= 100) return;
-    setChip(`Philomath: ${pct}% · đi trước ${C.fmtTime(ahead)}${st.note ? ' · ' + st.note : ''}`);
+    if (st.total && st.done >= st.total) return;
+    const pct = st.total ? Math.floor((st.done / st.total) * 100) : 0;
+    const extra = [st.note, st.skipped ? `${st.skipped} câu chưa dịch được, tắt rồi bật VI để thử lại` : ''].filter(Boolean).join(' · ');
+    setChip(`Philomath: ${pct}% · đi trước ${C.fmtTime(ahead)}${extra ? ' · ' + extra : ''}`);
   }
 
   /* ---------- Vòng hiển thị theo khung hình ---------- */
@@ -333,14 +344,14 @@
 
   // Giữ service worker sống và hàng đợi theo vị trí đang xem; tự chạy lại nếu bị dừng
   setInterval(() => {
-    if (!st || !st.active) return;
+    if (!st || !st.active || !st.started || !st.sents.length) return; // còn đang lấy phụ đề: chưa có gì để giữ
     const v = video();
     if (!v || v.paused) return;
     chrome.runtime.sendMessage({ type: 'philo:seek', videoId: st.videoId, position: v.currentTime }).then(maybeRestart).catch(() => {});
     updateChip();
   }, 15000);
   function maybeRestart(r) {
-    if (r && r.restart && st?.active) {
+    if (r && r.restart && st?.active && st.started && st.sents.length) {
       chrome.runtime.sendMessage({ type: 'philo:start', videoId: st.videoId, title: st.title, sents: st.sents, position: video()?.currentTime || 0 }).catch(() => {});
     }
   }

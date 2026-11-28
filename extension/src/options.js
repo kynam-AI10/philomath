@@ -45,6 +45,8 @@ function keepModel(p) {
   if (p === 'gemini') cur.geminiModel = m; else cur.model = m;
 }
 
+// Chọn một model trong danh sách thì bỏ tên model gõ tay cũ (ô gõ tay được ưu tiên khi lưu)
+$('model').addEventListener('change', () => { $('customModel').value = ''; });
 let shown = 'kyma';
 document.querySelectorAll('input[name=provider]').forEach((r) => r.addEventListener('change', () => {
   keepModel(shown);

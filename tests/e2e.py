@@ -73,6 +73,10 @@ class Mock(BaseHTTPRequestHandler):
             data = SILENT.read_bytes()
             self.send_response(200); self._cors(); self.send_header("Content-Type", "audio/mpeg"); self.send_header("X-Kyma-Cost-USD", "0.0004"); self.end_headers(); self.wfile.write(data); return
         stats["auth"].append(self.headers.get("Authorization", "")[7:] + "@" + ("gemini" if "/gemini/" in self.path else "kyma") + ":" + str(req.get("model")))
+        if self.headers.get("Authorization", "").endswith("bad-gem-key"):
+            # Google trả 400 (không phải 401) khi key sai
+            self.send_response(400); self._cors(); self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(b'[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}]'); return
         if req.get("model") == "daily-out" or self.headers.get("Authorization", "").endswith("daily-key"):
             # Kiểu lỗi Gemini miễn phí hết lượt trong ngày (vòng 5, 28/11): 429 kèm quotaId theo ngày
             self.send_response(429); self._cors(); self.send_header("Content-Type", "application/json"); self.end_headers()
@@ -464,6 +468,14 @@ with sync_playwright() as pw:
         r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
         check("Gemini hết lượt cả model dự phòng: báo rõ 'hết lượt gọi miễn phí trong ngày', không chờ lâu", not r.get("ok") and "hết lượt gọi miễn phí trong ngày" in (r.get("error") or "") and len(stats["auth"]) - n0 == 2 and time.time() - t0 < 8,
               f"{time.time() - t0:.1f} s | {len(stats['auth']) - n0} lần gọi | " + (r.get("error") or "")[:90])
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", {**gem, "geminiKey": "bad-gem-key"})
+        n0 = len(stats["auth"])
+        r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
+        check("Key Gemini sai (Google trả 400): báo key sai ngay, không thử lại", not r.get("ok") and "Key Google Gemini không đúng" in (r.get("error") or "") and len(stats["auth"]) - n0 == 1,
+              f"{len(stats['auth']) - n0} lần gọi | " + (r.get("error") or "")[:80])
+        r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:start', videoId: 'EMPTYTEST', title: 'x', sents: [], position: 0})")
+        r2 = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:seek', videoId: 'EMPTYTEST', position: 0})")
+        check("Lệnh dịch tới khi trang chưa lấy xong phụ đề: không tạo việc dịch rỗng", not r.get("ok") and r2.get("restart") is True, json.dumps([r, r2], ensure_ascii=False)[:120])
         bad = {**settings, "model": "broken-model"}
         opts.evaluate("s => chrome.storage.local.set({settings: s, modelFallback: null})", bad)
         n0 = len(stats["auth"])
