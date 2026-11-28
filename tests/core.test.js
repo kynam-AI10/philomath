@@ -351,3 +351,24 @@ test('0.2.4 (soát): prompt giữ phủ định, mức độ, tự sửa; không
   assert.match(sys, /giữ phủ định/);
   assert.match(sys, /Không trả bản dịch rỗng/);
 });
+
+test('0.2.7: phụ đề bị model trả lệch câu (quá ngắn / quá dài so với câu gốc) thì dịch lại, lần cuối vẫn nhận', () => {
+  const batch = [
+    { id: 1, src: 'I think going back to the inputs and outputs metaphor, you come because you have watched the' },
+    { id: 2, src: 'Thanks for tuning in.' },
+    { id: 3, src: 'We shipped the new product last week.' },
+  ];
+  const arr = [
+    { id: 1, vi: 'đầu ra.' },
+    { id: 2, vi: 'Nếu bạn thích tập ngày hôm nay và muốn nhận lời khuyên mỗi tuần thì hãy đăng ký kênh và bật chuông thông báo nhé.' },
+    { id: 3, vi: 'Chúng tôi đã ra mắt sản phẩm mới tuần trước.' },
+  ];
+  const strict = C.mergeTranslations(batch, arr, { strict: true, video: true });
+  assert.deepEqual(strict.missing, [1, 2]);
+  assert.ok(strict.map[3]);
+  const last = C.mergeTranslations(batch, arr, { strict: false, video: true });
+  assert.deepEqual(last.missing, []);
+  // Bài viết (không có câu gốc trong lô) và câu ngắn dịch dài vừa phải: không bị coi là lệch
+  assert.equal(C.lengthMismatch('Yes.', 'Vâng, đúng vậy.'), false);
+  assert.equal(C.lengthMismatch('It is kind of expensive, honestly, for most people.', 'Thành thật mà nói, với hầu hết mọi người thì nó hơi đắt.'), false);
+});

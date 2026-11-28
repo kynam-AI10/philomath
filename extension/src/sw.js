@@ -66,8 +66,51 @@ class KymaError extends Error {
 }
 
 const REQ_TIMEOUT = 150000; // một lần gọi quá 150 giây thì coi là treo, báo lỗi và thử lại
-async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, noFallback = false, onWait = null, cancel = null } = {}) {
+
+// Chrome tắt service worker khi 30 giây không có sự kiện / lệnh API nào (kể cả lúc đang chờ AI trả lời hay đang chờ thử lại).
+// Còn việc gọi AI thì cứ 20 giây gọi một lệnh API nhẹ để Chrome không tắt giữa chừng (lỗi "đứng yên không báo gì", QA 28/11).
+let aliveN = 0, aliveTimer = null;
+function holdAlive() { if (aliveN++ === 0) aliveTimer = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 20000); }
+function releaseAlive() { if (--aliveN <= 0) { aliveN = 0; clearInterval(aliveTimer); aliveTimer = null; } }
+
+// Đọc câu trả lời dạng dòng chảy (SSE) và ghép lại như câu trả lời thường. Chrome tắt service worker khi một
+// fetch() chờ quá 30 giây mới có câu trả lời; dòng chảy có phản hồi ngay nên câu dịch dài không bị cắt ngang.
+async function readSSE(r) {
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', text = '', finish = '', model = '', usage = null;
+  const eat = (line) => {
+    line = line.trim();
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+    let j; try { j = JSON.parse(data); } catch (e) { return; }
+    const ch = j.choices?.[0];
+    if (ch?.delta?.content) text += ch.delta.content;
+    else if (ch?.message?.content) text += ch.message.content;
+    if (ch?.finish_reason) finish = ch.finish_reason;
+    if (j.model) model = j.model;
+    if (j.usage) usage = j.usage;
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf(String.fromCharCode(10))) >= 0) { eat(buf.slice(0, i)); buf = buf.slice(i + 1); }
+  }
+  eat(buf + dec.decode());
+  return { model, usage, choices: [{ message: { content: text }, finish_reason: finish }] };
+}
+
+async function kymaChat(...a) {
+  holdAlive();
+  try { return await kymaChatOnce(...a); } finally { releaseAlive(); }
+}
+
+async function kymaChatOnce(s, messages, { model, max_tokens = 12000, json = false, noFallback = false, onWait = null, cancel = null } = {}) {
   const c = s.chat || chatCfg(s);
+  const stream = c.provider === 'gemini'; // Kyma: giữ câu trả lời thường (cần usage.cost để tính phí)
   if (!c.key) throw new KymaError(`Chưa nhập key ${c.name}. Mở Cài đặt của Philomath để dán key.`, 401);
   const models = [model || c.model, noFallback ? '' : c.fallback].filter((m, i, a) => m && a.indexOf(m) === i);
   let lastErr;
@@ -89,10 +132,12 @@ async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, 
         const r = await fetch(`${c.base}/chat/completions`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${c.key}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: m, messages, max_tokens, temperature: 0.2 }),
+          body: JSON.stringify({ model: m, messages, max_tokens, temperature: 0.2, ...(stream ? { stream: true } : {}) }),
           signal: ac.signal,
         });
-        const body = await r.text();
+        const streamed = stream && r.ok && /event-stream/i.test(r.headers.get('content-type') || '');
+        const sse = streamed ? await readSSE(r) : null;
+        const body = streamed ? '' : await r.text();
         clearTimeout(timer);
         if (r.status === 401 || r.status === 403) throw new KymaError(kymaMessage(r.status, body, c.name), r.status);
         // Google trả 400 (không phải 401) khi key sai: dừng ngay, không thử lại cả video
@@ -113,16 +158,17 @@ async function kymaChat(s, messages, { model, max_tokens = 12000, json = false, 
         }
         // Lỗi khác (model không có, tham số không nhận…): chuyển ngay sang model dự phòng, không chờ
         if (!r.ok) { lastErr = new KymaError(kymaMessage(r.status, body, c.name, m), r.status); break; }
-        const d = JSON.parse(body);
+        const d = sse || JSON.parse(body);
         const text = d.choices?.[0]?.message?.content || '';
         if (!text.trim()) { lastErr = new KymaError(`${c.name} trả về rỗng (model ${m}${d.choices?.[0]?.finish_reason ? ', ' + d.choices[0].finish_reason : ''})`, 0); continue; }
         const cost = Number(d.usage?.cost || 0);
         await addUsage(cost); // tính phí trước: JSON hỏng vẫn đã tốn tiền
         const data = json ? C.parseJsonLoose(text) : null; // JSON hỏng → ném lỗi → thử lại
-        if (m !== models[0]) noteFallback(models[0], m, lastErr);
+        let fallback = null; // đã phải dùng model dự phòng: báo lên chip / thanh nổi, không chỉ trong Cài đặt
+        if (m !== models[0]) { noteFallback(models[0], m, lastErr); fallback = { wanted: models[0], used: m, daily: !!lastErr?.daily }; }
         // Có nhà cung cấp không báo lỗi với tên model lạ mà lặng lẽ trả lời bằng model khác: vẫn ghi lại để báo
         else if (d.model && !sameModel(m, d.model)) noteFallback(m, d.model, `${c.name} không có model ${m} nên đã trả lời bằng ${d.model}`);
-        return { text, cost, model: m, data };
+        return { text, cost, model: m, data, fallback };
       } catch (e) {
         clearTimeout(timer);
         if (e instanceof KymaError && [401, 402, 403].includes(e.status)) throw e;
@@ -139,6 +185,12 @@ function sameModel(a, b) {
   const n = (x) => String(x).toLowerCase().split('/').pop();
   const x = n(a), y = n(b);
   return x === y || y.startsWith(x) || x.startsWith(y);
+}
+
+// Câu ngắn báo trên chip / thanh nổi khi lượt dịch phải dùng model dự phòng
+function fallbackNote(fb) {
+  if (!fb) return '';
+  return fb.daily ? `${fb.wanted} hết lượt miễn phí hôm nay, đang dịch bằng ${fb.used}` : `${fb.wanted} đang lỗi, đang dịch bằng ${fb.used}`;
 }
 
 // Model người dùng chọn bị lỗi nên đã dùng model dự phòng: ghi lại để Cài đặt báo cho người dùng
@@ -232,7 +284,8 @@ function doneOrInflight(job) {
 async function ensureContext(job, s) {
   if (job.ctx || job.ctxPromise || job.ctxTried) return job.ctxPromise;
   job.ctxTried = true;
-  job.ctxPromise = kymaChat(s, C.contextMessages(job.title, job.sents), { max_tokens: 6000, json: true })
+  const onWait = (sec, name) => notify(job, { type: 'philo:status', videoId: job.videoId, state: 'wait', sec, name });
+  job.ctxPromise = kymaChat(s, C.contextMessages(job.title, job.sents), { max_tokens: 6000, json: true, onWait, cancel: () => job.dead })
     .then((r) => { job.ctx = r.data; job.cost += r.cost; })
     .catch(() => { job.ctx = null; })
     .finally(() => { job.ctxPromise = null; });
@@ -247,7 +300,12 @@ async function pump(job) {
   const ctxP = ensureContext(job, s);
   while (job.running < CONCURRENCY && !job.stopped) {
     const firstWave = !job.ctx && Object.keys(job.vi).length === 0 && job.inflight.size === 0;
-    if (!firstWave && !job.ctx && ctxP) { await ctxP; if (job.running >= CONCURRENCY || job.stopped) break; }
+    // Chờ ngữ cảnh tối đa 25 giây kể từ lúc bắt đầu: model chậm thì vẫn dịch tiếp, không để video chỉ hiện "…" cả phút
+    if (!firstWave && !job.ctx && ctxP) {
+      const left = (job.ctxWaitUntil ||= Date.now() + 25000) - Date.now();
+      if (left > 0) await Promise.race([ctxP, sleep(left)]);
+      if (job.running >= CONCURRENCY || job.stopped) break;
+    }
     const batch = C.nextBatch(job.sents, doneOrInflight(job), job.position, 40, 10);
     if (!batch.length) break;
     batch.forEach((b) => job.inflight.add(b.id));
@@ -279,7 +337,7 @@ async function runBatch(job, s, batch) {
       const { map, missing } = C.mergeTranslations(todo, r.data, { strict: attempt < 2, video: true });
       Object.assign(job.vi, map);
       const items = Object.entries(map).map(([id, vi]) => ({ id: Number(id), vi }));
-      notify(job, { type: 'philo:batch', videoId: job.videoId, items, done: Object.keys(job.vi).length, total: job.sents.length, cost: job.cost });
+      notify(job, { type: 'philo:batch', videoId: job.videoId, items, done: Object.keys(job.vi).length, total: job.sents.length, cost: job.cost, fallback: fallbackNote(r.fallback) });
       todo = todo.filter((x) => missing.includes(x.id));
       job.error = null;
     } catch (e) {
@@ -317,7 +375,16 @@ async function resetPage(url) {
   await chrome.storage.local.remove(pageKey(url));
   return { ok: true };
 }
-async function translatePage({ url, title, blocks }, tabId) {
+const pageRunning = new Map(); // url → số lượt dịch đang chạy (trang hỏi để biết service worker có bị Chrome tắt giữa chừng không)
+async function translatePage(msg, tabId) {
+  const k = msg.url.split('#')[0];
+  pageRunning.set(k, (pageRunning.get(k) || 0) + 1);
+  try { return await translatePageRun(msg, tabId); } finally {
+    const n = (pageRunning.get(k) || 1) - 1;
+    if (n > 0) pageRunning.set(k, n); else pageRunning.delete(k);
+  }
+}
+async function translatePageRun({ url, title, blocks }, tabId) {
   const s = await getSettings();
   const k = url.split('#')[0];
   let p = pages.get(k);
@@ -353,6 +420,7 @@ async function translatePage({ url, title, blocks }, tabId) {
         for (let j = 0; j < batch.length; j += size) {
           const group = batch.slice(j, j + size);
           const r = await kymaChat(s, C.pageMessages({ title: p.title, glossary: s.glossary, blocks: group }), { json: true, onWait, cancel: () => p.dead });
+          if (r.fallback && !p.dead) chrome.tabs.sendMessage(tabId, { type: 'philo:page-note', note: fallbackNote(r.fallback) }).catch(() => {});
           const { map, missing } = C.mergeTranslations(group.map((b) => ({ id: b.id })), r.data, { strict: attempt < 2 });
           if (p.dead) return { ok: false, error: 'stopped' };
           Object.assign(p.vi, map);
@@ -586,7 +654,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const j = listens.get(msg.tabId);
         return j ? { ok: true, title: j.title, url: j.url, sents: j.sents, vi: j.vi, cost: j.cost, lag: j.lag, active: j.active } : { ok: false };
       }
-      case 'philo:page': return translatePage(msg, tabId);
+      // Chạy nền, trả lời ngay: Chrome tắt service worker nếu một tin nhắn chờ trả lời quá 5 phút (bài dài + Gemini chậm)
+      case 'philo:page': translatePage(msg, tabId).catch(() => {}); return { ok: true };
+      case 'philo:page-running': return { ok: true, running: pageRunning.has(msg.url.split('#')[0]) };
       case 'philo:page-reset': return resetPage(msg.url);
       case 'philo:tts': return ttsKyma(msg);
       case 'philo:test-key': {

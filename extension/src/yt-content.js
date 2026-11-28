@@ -188,7 +188,11 @@
     st.startedVideoTime = video()?.currentTime || 0;
     setChip(`Philomath: đang dịch ${st.total} câu${est != null ? ` · ước tính ~${est.toFixed(3)} USD` : ''}`);
     const r = await chrome.runtime.sendMessage({ type: 'philo:start', videoId, title: st.title, sents: st.sents, position: video()?.currentTime || 0 });
-    if (!live()) return;
+    if (!live()) {
+      // Đã tắt VI trong lúc service worker đang tạo lượt dịch (lệnh dừng tới trước khi có lượt): dừng lại, không dịch ngầm
+      if (!(st && st.active && st.videoId === videoId)) chrome.runtime.sendMessage({ type: 'philo:stop', videoId }).catch(() => {});
+      return;
+    }
     // Luôn dùng danh sách câu của bản dịch đã lưu (bản cũ có thể gom câu khác bản này)
     if (r && r.sents && r.sents.length) { st.sents = r.sents; st.total = r.sents.length; }
     st.started = true;
@@ -218,6 +222,7 @@
         if (!had && st.idx >= 0 && st.sents[st.idx]?.id === it.id) logShown(st.sents[st.idx]);
       }
       st.done = msg.done; st.total = msg.total || st.total; st.cost = msg.cost ?? st.cost;
+      if ('fallback' in msg) st.fbNote = msg.fallback || ''; // model đang chọn hết lượt / lỗi: chip ghi đang dịch bằng model nào
       if (msg.items.length && !st.fatal) st.note = ''; // dịch tiếp được rồi: bỏ dòng báo chờ / lỗi trên chip
       st.lastBatchAt = performance.now();
       if (st.firstAt == null && msg.items.length) {
@@ -242,7 +247,7 @@
         st.done = msg.done; st.cost = msg.cost ?? st.cost;
         const costTxt = settings.provider === 'gemini' ? 'Google Gemini, không tính phí ở đây' : `${(st.cost || 0).toFixed(4)} USD`;
         if (msg.missing) { st.skipped = msg.missing; if (!st.fatal) st.note = ''; updateChip(); }
-        else setChip(`Philomath: đã dịch xong ${msg.total} câu · ${costTxt}`, 5000);
+        else setChip(`Philomath: đã dịch xong ${msg.total} câu · ${costTxt}${st.fbNote ? ' · ' + st.fbNote : ''}`, st.fbNote ? 9000 : 5000);
       }
     }
     if (msg.type === 'philo:get-state') {
@@ -265,7 +270,7 @@
     const ahead = C.bufferAhead(st.sents, doneIds, v?.currentTime || 0);
     if (st.total && st.done >= st.total) return;
     const pct = st.total ? Math.floor((st.done / st.total) * 100) : 0;
-    const extra = [st.note, st.skipped ? `${st.skipped} câu chưa dịch được, tắt rồi bật VI để thử lại` : ''].filter(Boolean).join(' · ');
+    const extra = [st.note, st.fbNote, st.skipped ? `${st.skipped} câu chưa dịch được, tắt rồi bật VI để thử lại` : ''].filter(Boolean).join(' · ');
     setChip(`Philomath: ${pct}% · đi trước ${C.fmtTime(ahead)}${extra ? ' · ' + extra : ''}`);
   }
 

@@ -470,9 +470,17 @@
   /** Ghép kết quả dịch: trả {map: {id: vi}, missing: [id]}. Bỏ id lạ, bỏ chuỗi rỗng.
    *  strict: coi bản dịch lẫn chữ Trung/Nhật/Hàn hoặc mất hết dấu tiếng Việt là thiếu (để dịch lại);
    *  không strict thì bỏ chữ Trung/Nhật/Hàn đi và nhận bản dịch. (rejectCJK = tên cũ của strict) */
+  /** Bản dịch lệch hẳn độ dài so với câu gốc (dấu hiệu model đặt nhầm bản dịch của câu bên cạnh). */
+  function lengthMismatch(src, vi) {
+    const n = String(src).split(/\s+/).filter(Boolean).length;
+    const m = String(vi).split(/\s+/).filter(Boolean).length;
+    return (n >= 8 && m < n * 0.3) || (m > Math.max(14, n * 4));
+  }
+
   function mergeTranslations(batch, arr, { strict = false, rejectCJK = false, video = false } = {}) {
     strict = strict || rejectCJK;
     const want = new Set(batch.map((s) => s.id));
+    const srcOf = new Map(batch.filter((s) => s.src).map((s) => [s.id, s.src]));
     const map = {};
     for (const o of Array.isArray(arr) ? arr : []) {
       const id = Number(o && o.id);
@@ -483,6 +491,9 @@
       }
       if (unaccented(vi)) continue; // bản mất dấu không bao giờ nhận, kể cả lần thử cuối
       if (vi) vi = stripFillers(vi, video);
+      // Phụ đề: model có lúc trả lệch câu (bản dịch của câu bên cạnh, QA 28/11 phút cuối video Vercel). Bản dịch quá
+      // ngắn hoặc quá dài so với câu gốc thì coi là lệch và dịch lại; lần thử cuối (không strict) vẫn nhận.
+      if (strict && video && vi && srcOf.has(id) && lengthMismatch(srcOf.get(id), vi)) continue;
       if (want.has(id) && vi) map[id] = vi;
     }
     return { map, missing: batch.filter((s) => !(s.id in map)).map((s) => s.id) };
@@ -514,7 +525,7 @@
   const api = {
     DEFAULT_MODEL, BACKUP_MODEL, MODELS, splitCue, PROVIDERS, KYMA_SIGNUP_URL, modelsFor, chatModelIds, hasChatKey, chatProviderName, DEFAULT_GLOSSARY, OLD_DEFAULT_GLOSSARY_V1, json3ToWords, pageChunks, dropBackchannel, groupSentences, findAt, nextBatch, bufferAhead,
     parseGlossary, glossaryToText, glossaryForPrompt, fmtTime, parseTime, contextMessages, translateMessages,
-    qaMessages, pageMessages, parseJsonLoose, mergeTranslations, goodVi, cleanVi, fixTimings, toSrt, estimateUsd, countWords, speechRate, extractTimestamps,
+    qaMessages, pageMessages, parseJsonLoose, mergeTranslations, lengthMismatch, goodVi, cleanVi, fixTimings, toSrt, estimateUsd, countWords, speechRate, extractTimestamps,
   };
   root.PhiloCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -17,6 +17,7 @@ if "--real-kyma" in sys.argv:
     env = Path(sys.argv[sys.argv.index("--real-kyma") + 1]).read_text(encoding="utf-8")
     REAL_KEY = re.search(r"^KYMA_API_KEY=(.+)$", env, re.M).group(1).strip().strip('"')
 PORT = 8799
+NL = chr(10)
 VI_JS = "(() => { const t = document.querySelector('.philo-overlay .philo-vi')?.textContent || ''; return REAL ? (t && t !== '…') : t.startsWith('VI:'); })()"
 OUT = FIX / "e2e-out"
 OUT.mkdir(exist_ok=True)
@@ -27,7 +28,7 @@ def check(name, ok, detail=""):
     print(("ĐẠT  " if ok else "HỎNG ") + name + (f" — {detail}" if detail else ""), flush=True)
 
 # ---------------- Máy chủ giả Kyma ----------------
-stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0, "nodau_sent": 0, "auth": [], "broken": 0}
+stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0, "nodau_sent": 0, "auth": [], "broken": 0, "stream": 0, "slow": 0}
 tts_lock = threading.Lock()
 SILENT = FIX / "silent.mp3"
 if not SILENT.exists():
@@ -95,6 +96,7 @@ class Mock(BaseHTTPRequestHandler):
             key = "page" if "Dịch các đoạn văn" in sysm else "translate"
             stats[key] += 1; stats["translated_ids"] += len(arr) if key == "translate" else 0
             time.sleep(0.8 + 0.02 * len(arr))
+            if any("SLOWPAGE" in o["src"] for o in arr): stats["slow"] += 1; time.sleep(6)
             # Bỏ sót câu thứ 3 ở lần gọi đầu để kiểm việc gọi lại phần thiếu
             out = [{"id": o["id"], "vi": "VI: " + o["src"][:60] + " (đã dịch sang tiếng Việt có dấu đầy đủ)"} for i, o in enumerate(arr) if not (key == "translate" and stats["translate"] == 1 and i == 2) and "SKIPME" not in o["src"]]
             # Lần đầu gặp đoạn CJKTEST: model lẫn chữ Trung (như "nhà设计 web")
@@ -109,6 +111,15 @@ class Mock(BaseHTTPRequestHandler):
             content = "Video không nói về điều này." if "pizza" in user else "Ý chính: tập trung vào một ngách trước [0:12], rồi mở rộng [1:05]. Nhắc lại ở [0:30, 1:10]."
         else:
             stats["other"] += 1; content = "OK"
+        if req.get("stream"):
+            # Dòng chảy SSE như Gemini (OpenAI-compatible): chia câu trả lời thành vài mẩu
+            stats["stream"] += 1
+            self.send_response(200); self._cors(); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            k = max(1, len(content) // 3)
+            for i in range(0, len(content), k):
+                self.wfile.write(("data: " + json.dumps({"model": req.get("model"), "choices": [{"delta": {"content": content[i:i + k]}}]}, ensure_ascii=False) + NL + NL).encode()); self.wfile.flush()
+            self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]}) + NL + NL + "data: [DONE]" + NL + NL).encode())
+            return
         body = json.dumps({"model": req.get("model"), "choices": [{"message": {"content": content}}], "usage": {"cost": 0.0005}}).encode()
         self.send_response(200); self._cors(); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
 
@@ -184,7 +195,7 @@ with sync_playwright() as pw:
     ctx = pw.chromium.launch_persistent_context(str(tmp / "profile"), executable_path=exe, headless=False, viewport={"width": 1280, "height": 800},
         args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}", "--window-position=-2400,0", "--autoplay-policy=no-user-gesture-required"])
     ctx.route("https://www.youtube.com/**", route_youtube)
-    ctx.route("https://example.com/**", lambda r: r.fulfill(status=200, content_type="text/html", body=PG if "/pg" in r.request.url else ARTICLE))
+    ctx.route("https://example.com/**", lambda r: r.fulfill(status=200, content_type="text/html", body=PG if "/pg" in r.request.url else ARTICLE.replace("Paragraph number", "SLOWPAGE Paragraph number") if "/slow" in r.request.url else ARTICLE))
     sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
     ext_id = sw.url.split("/")[2]
     check("Tiện ích nạp được, service worker chạy", bool(ext_id), ext_id)
@@ -457,6 +468,38 @@ with sync_playwright() as pw:
         r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
         used = stats["auth"][n0:]
         check("Chọn Google Gemini: hỏi đáp gọi Gemini bằng key Gemini và model Gemini đã chọn", bool(r.get("ok")) and used == ["gem-key@gemini:gemini-flash-latest"], json.dumps(used))
+        check("Gemini: nhận câu trả lời dạng dòng chảy (Chrome không tắt service worker khi AI trả lời lâu)", stats["stream"] >= 1 and "[0:12]" in (r.get("answer") or ""), f"{stats['stream']} lần | " + (r.get("answer") or r.get("error") or "")[:60])
+        # Dịch bài viết khi model đang chọn hết lượt: thanh nổi ghi đang dịch bằng model dự phòng
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", {**gem, "geminiModel": "daily-out"})
+        fbp = ctx.new_page(); fbp.goto("https://example.com/fallback")
+        fb_id = ext_call("async () => (await chrome.tabs.query({url: 'https://example.com/fallback'}))[0].id")
+        ext_call(PG_INJECT, fb_id)
+        fbp.wait_for_function("document.querySelectorAll('.philo-vi-block').length >= 12", timeout=40000)
+        st = fbp.inner_text(".philo-bar-st")
+        check("Bài viết, model hết lượt: thanh nổi báo đang dịch bằng model dự phòng", "hết lượt miễn phí hôm nay" in st and "gemini-flash-lite-latest" in st, st[:120])
+        fbp.close()
+        # Chrome tắt service worker giữa lượt dịch bài viết: trang tự nhận ra và dịch tiếp phần còn lại
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", gem)
+        slow = ctx.new_page(); slow.goto("https://example.com/slow")
+        sl_id = ext_call("async () => (await chrome.tabs.query({url: 'https://example.com/slow'}))[0].id")
+        s0 = stats["slow"]
+        ext_call(PG_INJECT, sl_id)
+        for _ in range(40):
+            if stats["slow"] > s0: break
+            time.sleep(0.25)
+        time.sleep(1.0)
+        try:
+            cdp = ctx.new_cdp_session(opts); cdp.send("ServiceWorker.enable"); cdp.send("ServiceWorker.stopAllWorkers"); killed = True
+        except Exception as e:
+            killed = False; print("  không tắt được service worker qua CDP:", e)
+        t0 = time.time()
+        try:
+            slow.wait_for_function("[...document.querySelectorAll('.philo-vi-block')].filter((v) => v.textContent.startsWith('VI:')).length >= 12", timeout=150000)
+        except Exception: pass
+        n = slow.evaluate("[...document.querySelectorAll('.philo-vi-block')].filter((v) => v.textContent.startsWith('VI:')).length")
+        check("Bài viết: service worker bị tắt giữa chừng thì tự dịch tiếp, đủ 12 đoạn", killed and n == 12, f"tắt={killed}, {n}/12 đoạn sau {time.time() - t0:.0f} s | " + slow.inner_text(".philo-bar-st")[:80])
+        slow.close()
+        sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
         # Hết lượt gọi trong ngày: sang model dự phòng ngay (không chờ 50 giây); cả hai cùng hết thì báo rõ, không thử mãi
         opts.evaluate("s => chrome.storage.local.set({settings: s})", {**gem, "geminiModel": "daily-out"})
         n0 = len(stats["auth"]); t0 = time.time()
