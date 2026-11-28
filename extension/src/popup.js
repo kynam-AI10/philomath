@@ -54,5 +54,14 @@ const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = 's
       window.close();
     } catch (e) { say('Không thu được âm thanh tab: ' + e.message, 'err'); }
   };
+  // Phím tắt đang đặt (người dùng có thể đã đổi): hiện để nhớ, bấm "đổi phím" mở trang phím tắt của trình duyệt
+  const cmds = await chrome.commands?.getAll?.().catch(() => []) || [];
+  const label = { translate: 'dịch', mode: 'song ngữ / chỉ Việt', panel: 'khung học', repeat: 'nghe lại câu' };
+  const keys = cmds.filter((c) => label[c.name] && c.shortcut).map((c) => `${c.shortcut} ${label[c.name]}`);
+  $('keys').innerHTML = '';
+  $('keys').append('Phím tắt: ' + (keys.length ? keys.join(' · ') : 'chưa đặt') + ' · ');
+  const ch = Object.assign(document.createElement('a'), { href: '#', textContent: 'đổi phím' });
+  ch.onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); window.close(); };
+  $('keys').append(ch);
   $('opts').onclick = (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); };
 })();

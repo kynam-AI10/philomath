@@ -383,6 +383,30 @@ with sync_playwright() as pw:
     r = ext_call("async (id) => chrome.tabs.sendMessage(id, {type: 'philo:restart'})", yt_id)
     check("Sau 'Dịch lại': nút VI tự bật", bool(r and r.get("active")) and page.evaluate("document.querySelector('.philo-btn').classList.contains('philo-on')"), json.dumps(r))
 
+    # ---------- Phím tắt (gọi thẳng hàm xử lý phím trong service worker; Playwright không bấm được phím của trình duyệt) ----------
+    def sw_eval(code, arg=None):
+        ext_call("async () => chrome.runtime.sendMessage({type: 'philo:listen-state', tabId: -1}).catch(() => null)")  # đánh thức service worker
+        w = ctx.service_workers[-1] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
+        return w.evaluate(code, arg)
+    CMD = "async ([cmd, pat]) => { const [t] = await chrome.tabs.query({url: pat}); await handleCommand(cmd, t); }"
+    page.wait_for_function(VI_JS.replace('REAL', 'true' if REAL_KEY else 'false'), timeout=20000)
+    bi0 = page.evaluate("document.documentElement.classList.contains('philo-bilingual')")
+    sw_eval(CMD, ["mode", "https://www.youtube.com/*"]); page.wait_for_timeout(600)
+    bi1 = page.evaluate("document.documentElement.classList.contains('philo-bilingual')")
+    sw_eval(CMD, ["mode", "https://www.youtube.com/*"]); page.wait_for_timeout(600)
+    bi2 = page.evaluate("document.documentElement.classList.contains('philo-bilingual')")
+    check("Phím Alt+S trên YouTube: đổi song ngữ ↔ chỉ tiếng Việt, bấm lại thì về như cũ", bi0 != bi1 and bi2 == bi0, f"{bi0} → {bi1} → {bi2}")
+    page.evaluate("document.querySelector('video').currentTime = 60"); page.wait_for_timeout(1500)
+    t_before = page.evaluate("document.querySelector('video').currentTime")
+    sw_eval(CMD, ["repeat", "https://www.youtube.com/*"]); page.wait_for_timeout(400)
+    t_after = page.evaluate("document.querySelector('video').currentTime")
+    check("Phím Alt+R: tua về đầu câu đang nói (lùi ít, không về 0)", 0 < t_before - t_after < 15 and t_after > 30, f"{t_before:.1f} → {t_after:.1f}")
+    sw_eval(CMD, ["translate", "https://www.youtube.com/*"]); page.wait_for_timeout(800)
+    off = not page.evaluate("document.querySelector('.philo-btn').classList.contains('philo-on')")
+    sw_eval(CMD, ["translate", "https://www.youtube.com/*"]); page.wait_for_timeout(1500)
+    on = page.evaluate("document.querySelector('.philo-btn').classList.contains('philo-on')")
+    check("Phím Alt+A trên YouTube: tắt rồi bật lại VI", off and on, f"tắt={off}, bật lại={on}")
+
     # ---------- Dịch trang bài viết ----------
     art = ctx.new_page(); art.goto("https://example.com/article")
     art_id = ext_call("async () => (await chrome.tabs.query({url: 'https://example.com/*'}))[0].id")
@@ -399,6 +423,19 @@ with sync_playwright() as pw:
     check("Hỏi đáp trên bài viết", bool(r.get("ok")), (r.get("answer") or r.get("error") or "")[:80])
     art.click(".philo-bar [data-a=hide]")
     check("Ẩn bản dịch trên trang", not art.is_visible(".philo-vi-block"))
+
+    # Phím Alt+A trên bài viết: dịch trang; Alt+S: chỉ tiếng Việt; Alt+A lần nữa: ẩn bản dịch
+    kp = ctx.new_page(); kp.goto("https://example.com/keys")
+    sw_eval(CMD, ["translate", "https://example.com/keys"])
+    try: kp.wait_for_function("document.querySelectorAll('.philo-vi-block').length >= 12", timeout=30000)
+    except Exception: pass
+    nk = kp.locator(".philo-vi-block").count()
+    sw_eval(CMD, ["mode", "https://example.com/keys"]); kp.wait_for_timeout(400)
+    vonly = kp.evaluate("document.documentElement.classList.contains('philo-vi-only')")
+    sw_eval(CMD, ["translate", "https://example.com/keys"]); kp.wait_for_timeout(400)
+    hid = kp.evaluate("document.documentElement.classList.contains('philo-hide')")
+    check("Phím trên bài viết: Alt+A dịch trang, Alt+S chỉ tiếng Việt, Alt+A lần nữa ẩn bản dịch", nk == 12 and vonly and hid, f"{nk} đoạn, chỉ Việt={vonly}, ẩn={hid}")
+    kp.close()
 
     # ---------- Trang kiểu Paul Graham (<font> + <br><br>) ----------
     # Bản dịch cũ đang lưu cho trang này (bản trước 0.1.1, không có v): đoạn 1 chữ gốc KHỚP nhưng bản dịch sai

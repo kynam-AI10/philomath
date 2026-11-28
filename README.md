@@ -36,6 +36,17 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 4. Mở một video YouTube tiếng Anh có phụ đề (CC), bấm nút **VI** ở góc dưới bên phải trình phát.
 5. Muốn hỏi đáp và ghi chú: bấm biểu tượng Philomath trên thanh công cụ, chọn **Mở khung học**.
 
+### Phím tắt
+
+| Phím | Việc |
+|---|---|
+| `Alt+A` | YouTube: bật/tắt phụ đề Việt. Bài viết: dịch trang, bấm lại để ẩn/hiện bản dịch |
+| `Alt+S` | Đổi song ngữ / chỉ tiếng Việt |
+| `Alt+Q` | Mở khung học (lời thoại, hỏi đáp, ghi chú) |
+| `Alt+R` | YouTube: nghe lại câu đang nói (tua về đầu câu) |
+
+Đổi phím ở `chrome://extensions/shortcuts` (Edge: `edge://extensions/shortcuts`). Nếu phím trùng với tiện ích khác thì trình duyệt để trống, bạn tự chọn phím khác ở trang đó. Bấm biểu tượng Philomath để xem các phím đang dùng.
+
 > **Muốn lồng tiếng miễn phí, hãy dùng Microsoft Edge.** Edge có sẵn giọng tiếng Việt tự nhiên (HoaiMy, NamMinh). Chrome thường không có giọng Việt, khi đó Philomath dùng giọng của Kyma (tốn phí). Lồng tiếng đang hoàn thiện: giọng trình duyệt có thể đọc chưa đủ câu, giọng Kyma có lúc không phát.
 
 ## Chi phí

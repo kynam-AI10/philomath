@@ -614,6 +614,31 @@ async function listenChunk(msg) {
   }
 }
 
+/* ---------------- Phím tắt (đổi phím ở chrome://extensions/shortcuts) ---------------- */
+
+const isWatchUrl = (u) => /^https:\/\/www\.youtube\.com\/watch/.test(u || '');
+async function handleCommand(cmd, tab) {
+  // Khung học phải mở ngay trong lúc người dùng vừa bấm phím (Chrome không cho mở sau một bước chờ)
+  if (cmd === 'panel' && tab?.id) return chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  tab ||= (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  if (!tab?.id) return;
+  if (cmd === 'panel') return chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  const yt = /^https:\/\/www\.youtube\.com\//.test(tab.url || '');
+  if (cmd === 'translate') {
+    if (isWatchUrl(tab.url)) return chrome.tabs.sendMessage(tab.id, { type: 'philo:toggle' }).catch(() => {});
+    if (yt || !/^https?:/.test(tab.url || '')) return;
+    // Bài viết: lần đầu chèn script dịch trang; đã có thì script tự ẩn/hiện bản dịch (giống nút trong popup)
+    try {
+      await chrome.scripting.insertCSS({ target: { tabId: tab.id }, files: ['src/page.css'] });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['src/lib/core.js', 'src/page.js'] });
+    } catch (e) { /* trang không cho chạy script (chrome://, cửa hàng tiện ích) */ }
+    return;
+  }
+  if (cmd === 'mode') return chrome.tabs.sendMessage(tab.id, { type: yt ? 'philo:mode' : 'philo:page-mode' }).catch(() => {});
+  if (cmd === 'repeat' && yt) return chrome.tabs.sendMessage(tab.id, { type: 'philo:repeat' }).catch(() => {});
+}
+chrome.commands?.onCommand.addListener((cmd, tab) => { handleCommand(cmd, tab); });
+
 /* ---------------- Tin nhắn ---------------- */
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {

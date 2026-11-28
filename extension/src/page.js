@@ -227,6 +227,7 @@
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (/^philo:page-(batch|error|wait|failed|note)$/.test(msg.type)) lastMsgAt = Date.now();
+    if (msg.type === 'philo:page-mode') { if (!visible) toggle(true); setViOnly(!document.documentElement.classList.contains('philo-vi-only')); } // phím tắt Alt+S
     if (msg.type === 'philo:page-note') { fbNote = msg.note || ''; status(); }
     if (msg.type === 'philo:page-batch') { msg.items.forEach((it) => render(it.id, it.vi)); status(); chrome.runtime.sendMessage({ type: 'philo:page-update' }).catch(() => {}); }
     // Chỉ là báo đoạn hỏng của lượt vừa chạy: đếm theo mọi đoạn đang lỗi trên trang để thanh nổi khớp với trang

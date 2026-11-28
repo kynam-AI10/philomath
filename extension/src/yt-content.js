@@ -260,6 +260,30 @@
     if (msg.type === 'philo:toggle') { toggle().then(() => reply({ ok: true, active: !!st?.active })); return true; }
     // Sau "Dịch lại": luôn bật lại VI, kể cả khi trước đó đang tắt
     if (msg.type === 'philo:restart') { if (st?.active) stop(true); start().then(() => reply({ ok: true, active: !!st?.active })); return true; }
+    // Phím tắt Alt+S: đổi song ngữ / chỉ tiếng Việt (lưu vào Cài đặt, mọi tab YouTube cùng đổi)
+    if (msg.type === 'philo:mode') {
+      chrome.storage.local.get('settings').then(({ settings: cur }) => {
+        const display = (cur?.display || settings.display) === 'vi' ? 'bilingual' : 'vi';
+        chrome.storage.local.set({ settings: { ...(cur || {}), display } });
+        settings.display = display; applyStyle();
+        setChip(display === 'vi' ? 'Philomath: chỉ tiếng Việt' : 'Philomath: song ngữ', 1500);
+      });
+      reply({ ok: true }); return;
+    }
+    // Phím tắt Alt+R: nghe lại câu đang nói (vừa sang câu mới chưa tới 1 giây thì về câu trước)
+    if (msg.type === 'philo:repeat') {
+      const v = video();
+      if (v) {
+        const t = v.currentTime;
+        const ss = st?.sents || [];
+        let i = -1;
+        for (let k = 0; k < ss.length && ss[k].start <= t + 0.05; k++) i = k;
+        if (i > 0 && t - ss[i].start < 1) i--;
+        v.currentTime = i >= 0 ? ss[i].start : Math.max(0, t - 5);
+        v.play?.();
+      }
+      reply({ ok: true }); return;
+    }
     if (msg.type === 'philo:time') { reply({ t: video()?.currentTime || 0, idx: st?.idx ?? -1 }); return; }
   });
 
