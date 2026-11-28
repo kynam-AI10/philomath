@@ -5,10 +5,16 @@
   <title>Philomath</title>
   <link rel="stylesheet" href="ui.css">
   <style>
-    body { width: 300px; padding: 14px; }
+    body { width: 320px; padding: 14px; }
     .stack { display: grid; gap: 8px; margin: 12px 0; }
-    .stack button { width: 100%; text-align: left; }
-    .foot { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; }
+    .stack button { width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .stack button kbd { flex: 0 0 auto; font-weight: 400; }
+    .stack button.primary kbd { border-color: rgba(255,255,255,.55); color: #fff; }
+    kbd:empty { display: none; }
+    .keys { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; font-size: 12px; }
+    .keys .row1 { display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; align-items: center; }
+    .keys .t { font-weight: 600; margin-bottom: 4px; display: flex; justify-content: space-between; }
+    .foot { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; gap: 10px; }
     #msg { min-height: 0; }
   </style>
 </head>
@@ -16,16 +22,20 @@
   <div class="brand"><img src="../icons/icon32.png" alt=""><span>Philomath</span></div>
   <p class="muted" id="where" style="margin-top:6px"></p>
   <div class="stack">
-    <button id="video" class="primary" hidden>▶ Dịch video này</button>
-    <button id="panel" hidden>☰ Mở khung học (lời thoại, hỏi đáp, ghi chú)</button>
-    <button id="page" hidden>Dịch trang này (song ngữ)</button>
-    <button id="listen" hidden>🎧 Nghe và dịch tab này (video không phụ đề)</button>
+    <button id="video" class="primary" hidden><span class="l">▶ Dịch video này</span><kbd data-cmd="translate"></kbd></button>
+    <button id="panel" hidden><span class="l">☰ Mở khung học (lời thoại, hỏi đáp, ghi chú)</span><kbd data-cmd="panel"></kbd></button>
+    <button id="page" hidden><span class="l">Dịch trang này (song ngữ)</span><kbd data-cmd="translate"></kbd></button>
+    <button id="listen" hidden><span class="l">🎧 Nghe và dịch tab này (video không phụ đề)</span><kbd data-cmd="listen"></kbd></button>
   </div>
   <div id="msg" class="status"></div>
-  <p class="muted" id="keys" style="margin:0 0 10px"></p>
+  <div class="keys" id="keys">
+    <div class="t"><span>Phím tắt</span><a href="#" id="chkeys">đổi phím</a></div>
+    <div class="row1" id="keyrows"></div>
+    <div class="muted" style="font-size:12px;margin-top:4px">Trên YouTube khi bật VI: bấm <kbd>H</kbd> xem phím học (<kbd>A</kbd>/<kbd>D</kbd> câu trước/sau, <kbd>S</kbd> nghe lại…)</div>
+  </div>
   <div class="foot">
     <span class="muted" id="usage"></span>
-    <a href="#" id="opts">Cài đặt</a>
+    <span style="white-space:nowrap"><a href="#" id="guide">Hướng dẫn</a> · <a href="#" id="opts">Cài đặt</a> <kbd data-cmd="options"></kbd></span>
   </div>
 <script src="lib/core.js"></script>
 <script src="popup.js"></script>

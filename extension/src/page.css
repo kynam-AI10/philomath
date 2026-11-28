@@ -9,6 +9,8 @@
   opacity: .92;
   font-size: .97em;
   line-height: 1.6;
+  /* Nhiều trang dùng font thiếu chữ Việt (Georgia…) làm dấu bị tách rời: dùng font hệ thống có đủ dấu */
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", Arial, sans-serif;
 }
 .philo-vi-heading { font-weight: 600; font-size: .9em; }
 html.philo-hide .philo-vi-block { display: none !important; }
@@ -33,3 +35,5 @@ html.philo-vi-only .philo-vi-block { border-left: none; padding-left: 0; opacity
   font: inherit; color: #fff; background: #333; border: 1px solid #555; border-radius: 6px; padding: 3px 8px; cursor: pointer;
 }
 .philo-bar button:hover { border-color: #f0a35e; }
+.philo-bar kbd { font: 11px ui-monospace, Consolas, monospace; border: 1px solid #66666d; border-radius: 4px; padding: 0 4px; margin-left: 6px; color: #d4d4d8; }
+.philo-bar kbd:empty { display: none; }

@@ -28,7 +28,7 @@ def check(name, ok, detail=""):
     print(("ĐẠT  " if ok else "HỎNG ") + name + (f" — {detail}" if detail else ""), flush=True)
 
 # ---------------- Máy chủ giả Kyma ----------------
-stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0, "nodau_sent": 0, "auth": [], "broken": 0, "stream": 0, "slow": 0}
+stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0, "nodau_sent": 0, "auth": [], "broken": 0, "stream": 0, "slow": 0, "sel": 0}
 tts_lock = threading.Lock()
 SILENT = FIX / "silent.mp3"
 if not SILENT.exists():
@@ -106,6 +106,8 @@ class Mock(BaseHTTPRequestHandler):
                 # Lần đầu gặp đoạn NODAU: model trả chữ không dấu (như báo cáo QA 27/11, bài greatwork)
                 if "NODAU" in srcs[o["id"]] and stats["nodau_sent"] == 0: stats["nodau_sent"] += 1; o["vi"] = "Ban chat cua su tham vong lam tram trong them van de nay"
             content = "```json\n" + json.dumps(out, ensure_ascii=False) + "\n```"
+        elif "bôi đen" in sysm:
+            stats["sel"] += 1; content = "VI-SEL: " + user[:50]
         elif "trợ lý học tập" in sysm:
             stats["qa"] += 1; time.sleep(0.5)
             content = "Video không nói về điều này." if "pizza" in user else "Ý chính: tập trung vào một ngách trước [0:12], rồi mở rộng [1:05]. Nhắc lại ở [0:30, 1:10]."
@@ -395,17 +397,17 @@ with sync_playwright() as pw:
     bi1 = page.evaluate("document.documentElement.classList.contains('philo-bilingual')")
     sw_eval(CMD, ["mode", "https://www.youtube.com/*"]); page.wait_for_timeout(600)
     bi2 = page.evaluate("document.documentElement.classList.contains('philo-bilingual')")
-    check("Phím Alt+S trên YouTube: đổi song ngữ ↔ chỉ tiếng Việt, bấm lại thì về như cũ", bi0 != bi1 and bi2 == bi0, f"{bi0} → {bi1} → {bi2}")
+    check("Phím Alt+M trên YouTube: đổi song ngữ ↔ chỉ tiếng Việt, bấm lại thì về như cũ", bi0 != bi1 and bi2 == bi0, f"{bi0} → {bi1} → {bi2}")
     page.evaluate("document.querySelector('video').currentTime = 60"); page.wait_for_timeout(1500)
     t_before = page.evaluate("document.querySelector('video').currentTime")
     sw_eval(CMD, ["repeat", "https://www.youtube.com/*"]); page.wait_for_timeout(400)
     t_after = page.evaluate("document.querySelector('video').currentTime")
-    check("Phím Alt+R: tua về đầu câu đang nói (lùi ít, không về 0)", 0 < t_before - t_after < 15 and t_after > 30, f"{t_before:.1f} → {t_after:.1f}")
+    check("Lệnh nghe lại câu (tự đặt phím): tua về đầu câu đang nói (lùi ít, không về 0)", 0 < t_before - t_after < 15 and t_after > 30, f"{t_before:.1f} → {t_after:.1f}")
     sw_eval(CMD, ["translate", "https://www.youtube.com/*"]); page.wait_for_timeout(800)
     off = not page.evaluate("document.querySelector('.philo-btn').classList.contains('philo-on')")
     sw_eval(CMD, ["translate", "https://www.youtube.com/*"]); page.wait_for_timeout(1500)
     on = page.evaluate("document.querySelector('.philo-btn').classList.contains('philo-on')")
-    check("Phím Alt+A trên YouTube: tắt rồi bật lại VI", off and on, f"tắt={off}, bật lại={on}")
+    check("Phím Alt+V trên YouTube: tắt rồi bật lại VI", off and on, f"tắt={off}, bật lại={on}")
     # Phím trên trang YouTube khi đang bật VI (A/S/D, Q tự dừng, R lặp, E ẩn Việt, [ ] cỡ chữ, G ghi chú, H bảng phím)
     page.wait_for_function(VI_JS.replace('REAL', 'true' if REAL_KEY else 'false'), timeout=20000)
     page.evaluate("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
@@ -440,7 +442,32 @@ with sync_playwright() as pw:
     check("Phím G: lưu câu đang nói vào ghi chú", n1 == n0 + 1, f"{n0} → {n1}")
     page.keyboard.press("h"); page.wait_for_timeout(300)
     tt = page.evaluate("document.querySelector('.philo-toast')?.innerText || ''")
-    check("Phím H: hiện bảng phím tắt", "Phím tắt Philomath" in tt and "lặp" in tt, tt[:60].replace(chr(10), ' | '))
+    check("Phím H: hiện bảng phím tắt, có cả phím Alt đang đặt", "Phím tắt Philomath" in tt and "lặp" in tt and "Alt+V" in tt and "Alt+W" in tt, tt[:60].replace(chr(10), ' | '))
+    page.evaluate("document.querySelector('.philo-toast').style.display = 'none'")
+    # 0.3.0: phím theo vị trí (Caps Lock vẫn chạy), bỏ phím V, G lấy câu trước nếu câu vừa hiện < 1 giây, tắt được phím một chữ
+    vt = lambda: page.evaluate("document.querySelector('video').currentTime")
+    page.evaluate("document.querySelector('video').pause(); document.querySelector('video').currentTime = 40"); page.wait_for_timeout(500)
+    tc0 = vt(); page.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'D', code: 'KeyD', bubbles: true}))"); page.wait_for_timeout(400); tc1 = vt()
+    check("Phím một chữ chạy cả khi bật Caps Lock (D hoa vẫn sang câu sau)", tc1 > tc0 + 0.5, f"{tc0:.1f} → {tc1:.1f}")
+    bv0 = page.evaluate("document.documentElement.classList.contains('philo-bilingual')")
+    page.keyboard.press("v"); page.wait_for_timeout(400)
+    bv1 = page.evaluate("document.documentElement.classList.contains('philo-bilingual')")
+    check("Phím V không còn đổi chế độ (đã có Alt+M)", bv0 == bv1)
+    rec = ext_call("async () => (await chrome.runtime.sendMessage({type: 'philo:record', videoId: 'FIXTURE01'})).rec")
+    ss = rec["sents"]; k = next(i for i, x in enumerate(ss) if x["start"] > 45)
+    page.evaluate(f"document.querySelector('video').currentTime = {ss[k]['start'] + 0.3}"); page.wait_for_timeout(400)
+    page.keyboard.press("g"); page.wait_for_timeout(500)
+    last = ext_call("async () => { const all = await chrome.storage.local.get(null); return Object.entries(all).filter(([k]) => k.startsWith('note:')).map(([, v]) => v).sort((a, b) => b.createdAt - a.createdAt)[0]; }")
+    check("Phím G ngay khi câu mới vừa hiện (< 1 giây): lưu câu trước", last and last.get("en") == ss[k - 1]["src"], (last or {}).get("en", "")[:50])
+    ext_call("async () => { const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, singleKeys: false } }); }")
+    page.evaluate("document.querySelector('video').pause()"); page.wait_for_timeout(400)
+    tk0 = vt(); page.keyboard.press("d"); page.wait_for_timeout(400); tk1 = vt()
+    ext_call("async () => { const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, singleKeys: true } }); }")
+    check("Cài đặt tắt phím một chữ: bấm D không làm gì", abs(tk1 - tk0) < 0.2, f"{tk0:.1f} → {tk1:.1f}")
+    sk = ext_call("async () => (await chrome.runtime.sendMessage({type: 'philo:shortcuts'})).keys")
+    check("Phím mặc định: Alt+V dịch, Alt+M song ngữ, Alt+P khung học, Alt+W dịch đoạn bôi đen; lệnh phụ không gán sẵn",
+          sk.get("translate") == "Alt+V" and sk.get("mode") == "Alt+M" and sk.get("panel") == "Alt+P" and sk.get("selection") == "Alt+W" and not any(sk.get(x) for x in ["repeat", "options", "listen"]), json.dumps(sk))
+    check("Nút VI có chú thích kèm phím tắt", "Alt+V" in (page.get_attribute(".philo-btn", "title") or ""), page.get_attribute(".philo-btn", "title"))
     page.evaluate("document.querySelector('video').play()")
 
     # ---------- Dịch trang bài viết ----------
@@ -457,6 +484,25 @@ with sync_playwright() as pw:
     art.screenshot(path=str(OUT / "05-dich-trang.png"))
     r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
     check("Hỏi đáp trên bài viết", bool(r.get("ok")), (r.get("answer") or r.get("error") or "")[:80])
+    check("Thanh nổi bài viết ghi phím tắt trên nút", art.inner_text(".philo-bar [data-a=mode] kbd") == "Alt+M" and art.inner_text(".philo-bar [data-a=hide] kbd") == "Alt+V")
+    # Dịch đoạn bôi đen (Alt+W): chưa bôi đen thì nhắc cách dùng; bôi đen thì hiện bản dịch ngay dưới
+    SEL = "async ([pat]) => { const [t] = await chrome.tabs.query({url: pat}); await handleCommand('selection', t); }"
+    BUB = "document.getElementById('philo-sel')?.shadowRoot?.querySelector('.v')?.textContent || ''"
+    art.evaluate("getSelection().removeAllRanges()")
+    sw_eval(SEL, ["https://example.com/article"]); art.wait_for_timeout(500)
+    b0 = art.evaluate(BUB)
+    art.keyboard.press("Escape"); art.wait_for_timeout(200)
+    closed = art.evaluate("!document.getElementById('philo-sel')")
+    art.evaluate("""() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n;
+        while ((n = w.nextNode()) && !(n.nodeValue.includes('Paragraph number 2') && !n.parentElement.closest('.philo-vi-block')));
+        const r = document.createRange(); r.selectNodeContents(n); getSelection().removeAllRanges(); getSelection().addRange(r); }""")
+    seltxt = art.evaluate("String(getSelection())")
+    sel0 = stats["sel"]
+    sw_eval(SEL, ["https://example.com/article"]); art.wait_for_timeout(1500)
+    b1 = art.evaluate(BUB)
+    check("Alt+W chưa bôi đen: nhắc cách dùng; Esc đóng khung", "Bôi đen" in b0 and closed, b0[:50])
+    check("Alt+W dịch đoạn bôi đen: khung hiện bản dịch", b1.startswith("VI-SEL:") and stats["sel"] == sel0 + 1, b1[:60] + " | bôi đen: " + seltxt[:40])
+    art.evaluate("document.getElementById('philo-sel')?.remove()")
     art.click(".philo-bar [data-a=hide]")
     check("Ẩn bản dịch trên trang", not art.is_visible(".philo-vi-block"))
 
@@ -470,7 +516,7 @@ with sync_playwright() as pw:
     vonly = kp.evaluate("document.documentElement.classList.contains('philo-vi-only')")
     sw_eval(CMD, ["translate", "https://example.com/keys"]); kp.wait_for_timeout(400)
     hid = kp.evaluate("document.documentElement.classList.contains('philo-hide')")
-    check("Phím trên bài viết: Alt+A dịch trang, Alt+S chỉ tiếng Việt, Alt+A lần nữa ẩn bản dịch", nk == 12 and vonly and hid, f"{nk} đoạn, chỉ Việt={vonly}, ẩn={hid}")
+    check("Phím trên bài viết: Alt+V dịch trang, Alt+M chỉ tiếng Việt, Alt+V lần nữa ẩn bản dịch", nk == 12 and vonly and hid, f"{nk} đoạn, chỉ Việt={vonly}, ẩn={hid}")
     kp.close()
 
     # ---------- Trang kiểu Paul Graham (<font> + <br><br>) ----------
@@ -626,6 +672,12 @@ with sync_playwright() as pw:
     check("Ghi nhận chi phí theo tháng", usage and usage["usd"] > 0, json.dumps(usage))
     pop = ctx.new_page(); pop.goto(f"chrome-extension://{ext_id}/src/popup.html"); pop.wait_for_timeout(600)
     pop.screenshot(path=str(OUT / "06-popup.png"))
+    kr = pop.inner_text("#keyrows")
+    check("Popup ghi đủ 4 phím chính", all(x in kr for x in ["Alt+V", "Alt+M", "Alt+P", "Alt+W"]), kr.replace(chr(10), " ")[:90])
+    gd = ctx.new_page(); gd.goto(f"chrome-extension://{ext_id}/src/guide.html"); gd.wait_for_timeout(800)
+    bad = gd.evaluate("[...document.images].filter((i) => !i.complete || !i.naturalWidth).map((i) => i.src)")
+    nrow = gd.locator("#keytable tr").count()
+    check("Trang Hướng dẫn: đủ ảnh, bảng phím đọc đúng phím đang đặt", not bad and nrow == 8 and "Alt+W" in gd.inner_text("#keytable"), f"ảnh hỏng {bad}, {nrow - 1} lệnh")
     ctx.close()
 
 srv.shutdown()

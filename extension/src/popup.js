@@ -3,7 +3,8 @@ const $ = (id) => document.getElementById(id);
 const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = 'status ' + cls; };
 
 (async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const forced = new URLSearchParams(location.search).get('tab'); // mở popup như một trang (kiểm thử, chụp ảnh hướng dẫn)
+  const [tab] = forced ? [await chrome.tabs.get(Number(forced))] : await chrome.tabs.query({ active: true, currentWindow: true });
   const url = tab?.url || '';
   const isWatch = /^https:\/\/www\.youtube\.com\/watch/.test(url);
   const isWeb = /^https?:\/\//.test(url) && !/^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/.test(url);
@@ -22,7 +23,7 @@ const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = 's
 
   if (isWatch) {
     const st = await chrome.tabs.sendMessage(tab.id, { type: 'philo:get-state' }).catch(() => null);
-    if (st?.active) $('video').textContent = '■ Tắt dịch video này';
+    if (st?.active) $('video').querySelector('.l').textContent = '■ Tắt dịch video này';
     if (!st) say('Tải lại trang YouTube (F5) để Philomath chạy trên trang này.', 'err');
   }
 
@@ -43,7 +44,7 @@ const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = 's
     } catch (e) { say('Không chạy được trên trang này: ' + e.message, 'err'); }
   };
   const ls = isWeb ? await chrome.runtime.sendMessage({ type: 'philo:listen-state', tabId: tab.id }).catch(() => null) : null;
-  if (ls?.active) $('listen').textContent = '■ Dừng nghe tab này';
+  if (ls?.active) $('listen').querySelector('.l').textContent = '■ Dừng nghe tab này';
   $('listen').onclick = async () => {
     if (ls?.active) { await chrome.runtime.sendMessage({ type: 'philo:listen-stop', tabId: tab.id }); return window.close(); }
     try {
@@ -56,12 +57,21 @@ const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = 's
   };
   // Phím tắt đang đặt (người dùng có thể đã đổi): hiện để nhớ, bấm "đổi phím" mở trang phím tắt của trình duyệt
   const cmds = await chrome.commands?.getAll?.().catch(() => []) || [];
-  const label = { translate: 'dịch', mode: 'song ngữ / chỉ Việt', panel: 'khung học', repeat: 'nghe lại câu' };
-  const keys = cmds.filter((c) => label[c.name] && c.shortcut).map((c) => `${c.shortcut} ${label[c.name]}`);
-  $('keys').innerHTML = '';
-  $('keys').append('Phím tắt: ' + (keys.length ? keys.join(' · ') : 'chưa đặt') + ' · ');
-  const ch = Object.assign(document.createElement('a'), { href: '#', textContent: 'đổi phím' });
-  ch.onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); window.close(); };
-  $('keys').append(ch, ' · Trên YouTube khi bật VI: bấm H xem thêm phím (A/S/D câu trước, nghe lại, câu sau; Q tự dừng; R lặp câu…)');
+  const sc = Object.fromEntries(cmds.filter((c) => c.shortcut).map((c) => [c.name, c.shortcut]));
+  // Ghi phím ngay trên từng nút (nút chưa có phím thì không ghi)
+  document.querySelectorAll('kbd[data-cmd]').forEach((k) => { k.textContent = sc[k.dataset.cmd] || ''; });
+  // 4 phím chính luôn hiện (chưa có phím thì ghi "chưa đặt"); lệnh phụ chỉ hiện khi người dùng đã tự đặt
+  const rows = [['translate', 'dịch video / dịch trang, bấm lại để tắt'], ['mode', 'song ngữ / chỉ tiếng Việt'], ['panel', 'mở khung học'], ['selection', 'dịch đoạn chữ đang bôi đen'],
+    ['repeat', 'nghe lại câu (YouTube)', 1], ['listen', 'nghe và dịch tab', 1], ['options', 'mở Cài đặt', 1]];
+  for (const [name, what, opt] of rows) {
+    if (opt && !sc[name]) continue;
+    const k = document.createElement('kbd');
+    k.textContent = sc[name] || 'chưa đặt';
+    const d = document.createElement('span'); d.textContent = what;
+    $('keyrows').append(k, d);
+  }
+  const openTab = (url) => (e) => { e.preventDefault(); chrome.tabs.create({ url }); window.close(); };
+  $('chkeys').onclick = openTab(/Edg\//.test(navigator.userAgent) ? 'edge://extensions/shortcuts' : 'chrome://extensions/shortcuts');
+  $('guide').onclick = openTab(chrome.runtime.getURL('src/guide.html'));
   $('opts').onclick = (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); };
 })();

@@ -81,9 +81,8 @@
     if (controls && (!btn || !controls.contains(btn))) {
       btn = document.createElement('button');
       btn.className = 'ytp-button philo-btn';
-      btn.title = 'Philomath: dịch video này sang tiếng Việt';
-      btn.setAttribute('aria-label', 'Philomath: dịch video này');
       btn.textContent = 'VI';
+      updateBtnTitle();
       btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
       const cc = controls.querySelector('.ytp-subtitles-button');
       if (cc && cc.parentElement) cc.parentElement.insertBefore(btn, cc); else controls.prepend(btn);
@@ -204,8 +203,17 @@
     if (r && r.sents && r.sents.length) { st.sents = r.sents; st.total = r.sents.length; }
     st.started = true;
     if (r && !r.ok) { toast('Philomath: ' + (r.error || 'lỗi')); }
+    else keysTip();
     if (settings.dub) dubOn();
     startLoop();
+  }
+
+  // Lần đầu bật VI: cho biết có phím tắt (chỉ hiện một lần)
+  async function keysTip() {
+    if ((await chrome.storage.local.get('keysTipShown')).keysTipShown) return;
+    chrome.storage.local.set({ keysTipShown: true });
+    await loadShortcuts();
+    toast(`Mẹo: bấm H để xem phím tắt của Philomath (A/D câu trước/sau, S nghe lại, G lưu câu…).${scuts.translate ? ` Bấm ${scuts.translate} để bật/tắt VI.` : ''}`, 9000);
   }
 
   function stop(silent) {
@@ -287,18 +295,33 @@
   /* ---------- Phím tắt trên trang YouTube (khi đang bật VI) ----------
      Theo cách các công cụ học ngoại ngữ hay dùng (Language Reactor: A/S/D; Trancy: tự dừng, lặp câu, cỡ chữ),
      chỉ dùng phím YouTube không dùng; không chạy khi đang gõ chữ hoặc khi giữ Ctrl/Alt/Cmd. */
-  const KEYS = { a: 'prev', s: 'replay', d: 'next', q: 'autopause', r: 'loop', e: 'hidevi', v: 'mode', '[': 'smaller', ']': 'bigger', x: 'copy', g: 'note', h: 'help' };
+  // Bắt theo vị trí phím (e.code): đang bật Caps Lock, bộ gõ tiếng Việt hay bàn phím kiểu khác vẫn đúng phím
+  const KEYS = { KeyA: 'prev', KeyS: 'replay', KeyD: 'next', KeyQ: 'autopause', KeyR: 'loop', KeyE: 'hidevi', BracketLeft: 'smaller', BracketRight: 'bigger', KeyX: 'copy', KeyG: 'note', KeyH: 'help' };
   const KEY_HELP = [
     ['A / D', 'câu trước / câu sau'], ['S', 'nghe lại câu đang nói'], ['Q', 'tự dừng cuối mỗi câu (bật/tắt)'],
-    ['R', 'lặp mãi câu đang nói (bật/tắt)'], ['E', 'ẩn/hiện bản Việt (tự nghe trước rồi xem)'], ['V', 'song ngữ / chỉ tiếng Việt'],
+    ['R', 'lặp mãi câu đang nói (bật/tắt)'], ['E', 'ẩn/hiện bản Việt (tự nghe trước rồi xem)'],
     ['[ / ]', 'chữ phụ đề nhỏ / to'], ['X', 'chép câu (Anh + Việt)'], ['G', 'lưu câu vào ghi chú'], ['H', 'xem bảng phím này'],
-    ['Alt+A', 'bật/tắt VI'], ['Alt+Q', 'mở khung học'],
   ];
+  // Phím Alt… đang đặt (người dùng có thể đã đổi ở trang phím tắt của trình duyệt)
+  let scuts = {};
+  const loadShortcuts = () => chrome.runtime.sendMessage({ type: 'philo:shortcuts' }).then((r) => { scuts = r?.keys || {}; updateBtnTitle(); }).catch(() => {});
+  function updateBtnTitle() {
+    if (!btn) return;
+    const k = scuts.translate ? ` (${scuts.translate})` : '';
+    btn.title = `Philomath: bật/tắt phụ đề Việt${k}`;
+    btn.setAttribute('aria-label', `Philomath: bật/tắt phụ đề Việt${k}`);
+  }
+  function helpRows() {
+    const g = (name, what) => [scuts[name] || '(chưa đặt)', what];
+    return ['Phím tắt Philomath trên YouTube (khi đang bật VI):', ...KEY_HELP,
+      'Ở mọi trang:', g('translate', 'bật/tắt VI'), g('mode', 'song ngữ / chỉ tiếng Việt'), g('panel', 'mở khung học'), g('selection', 'dịch đoạn chữ đang bôi đen'),
+      'Đổi phím hoặc xem hướng dẫn có hình: bấm biểu tượng Philomath trên thanh công cụ.'];
+  }
   window.addEventListener('keydown', (e) => {
-    if (!st?.active || !st.sents.length || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
+    if (!st?.active || !st.sents.length || settings.singleKeys === false || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
     const el = e.composedPath?.()[0] || e.target;
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ''))) return;
-    const act = KEYS[(e.key || '').toLowerCase()];
+    const act = KEYS[e.code];
     if (!act) return;
     e.preventDefault(); e.stopPropagation();
     keyAct(act);
@@ -353,7 +376,6 @@
       const on = document.documentElement.classList.toggle('philo-hide-vi');
       return setChip(on ? 'Philomath: ẩn bản Việt (E để hiện)' : 'Philomath: hiện bản Việt', 1500);
     }
-    if (act === 'mode') return toggleMode();
     if (act === 'smaller' || act === 'bigger') {
       chrome.storage.local.get('settings').then(({ settings: cur }) => {
         const fontSize = Math.max(14, Math.min(60, (cur?.fontSize || settings.fontSize || 26) + (act === 'bigger' ? 2 : -2)));
@@ -364,19 +386,21 @@
       return;
     }
     if (!s) return;
-    const vi = st.vi[s.id] || '';
+    // Câu vừa hiện chưa tới 1 giây: người dùng thường đang muốn lấy câu trước (bấm không kịp)
+    const p = i > 0 && t - s.start < 1 ? st.sents[i - 1] : s;
+    const vi = st.vi[p.id] || '';
     if (act === 'copy') {
-      const txt = s.src + (vi ? String.fromCharCode(10) + vi : '');
+      const txt = p.src + (vi ? String.fromCharCode(10) + vi : '');
       navigator.clipboard.writeText(txt).then(() => setChip('Philomath: đã chép câu', 1500), () => setChip('Philomath: không chép được, bấm vào trang rồi thử lại', 2500));
       return;
     }
     if (act === 'note') {
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      chrome.storage.local.set({ ['note:' + id]: { id, createdAt: Date.now(), kind: 'video', title: st.title, videoId: st.videoId, url: location.href, type: 'line', text: vi || s.src, en: s.src, time: s.start } })
+      chrome.storage.local.set({ ['note:' + id]: { id, createdAt: Date.now(), kind: 'video', title: st.title, videoId: st.videoId, url: location.href, type: 'line', text: vi || p.src, en: p.src, time: p.start } })
         .then(() => setChip('Philomath: đã lưu câu vào ghi chú (xem ở khung học)', 2000));
       return;
     }
-    if (act === 'help') toast(['Phím tắt Philomath (khi đang bật VI):', ...KEY_HELP], 14000);
+    if (act === 'help') { loadShortcuts().then(() => toast(helpRows(), 16000)); return; }
   }
   // Mỗi khung hình: tự dừng cuối câu, lặp câu
   function learnTick(v, t) {
@@ -636,5 +660,7 @@
   });
 
   loadSettings();
+  loadShortcuts();
+  window.addEventListener('focus', loadShortcuts); // người dùng vừa đổi phím ở trang phím tắt
   const iv = setInterval(() => { if (ensureUI()) clearInterval(iv); }, 1000);
 })();

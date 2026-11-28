@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Philomath",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "description": "Xem video YouTube và đọc bài viết tiếng Anh bằng tiếng Việt: phụ đề dịch theo ngữ cảnh, lồng tiếng, hỏi đáp, ghi chú.",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "unlimitedStorage", "sidePanel", "activeTab", "scripting", "tabCapture", "offscreen"],
@@ -28,10 +28,13 @@
   },
   "side_panel": { "default_path": "src/sidepanel.html" },
   "commands": {
-    "translate": { "suggested_key": { "default": "Alt+A" }, "description": "Dịch: bật/tắt phụ đề Việt trên YouTube; dịch bài viết (bấm lại để ẩn/hiện bản dịch)" },
-    "mode": { "suggested_key": { "default": "Alt+S" }, "description": "Đổi song ngữ / chỉ tiếng Việt" },
-    "panel": { "suggested_key": { "default": "Alt+Q" }, "description": "Mở khung học (lời thoại, hỏi đáp, ghi chú)" },
-    "repeat": { "suggested_key": { "default": "Alt+R" }, "description": "YouTube: nghe lại câu đang nói (tua về đầu câu)" }
+    "translate": { "suggested_key": { "default": "Alt+V" }, "description": "Dịch: bật/tắt phụ đề Việt trên YouTube; dịch bài viết (bấm lại để ẩn/hiện bản dịch)" },
+    "mode": { "suggested_key": { "default": "Alt+M" }, "description": "Đổi song ngữ / chỉ tiếng Việt" },
+    "panel": { "suggested_key": { "default": "Alt+P" }, "description": "Mở khung học (lời thoại, hỏi đáp, ghi chú)" },
+    "selection": { "suggested_key": { "default": "Alt+W" }, "description": "Dịch đoạn chữ đang bôi đen (mọi trang)" },
+    "repeat": { "description": "YouTube: nghe lại câu đang nói (tua về đầu câu)" },
+    "options": { "description": "Mở Cài đặt Philomath" },
+    "listen": { "description": "Nghe và dịch tab này (video không phụ đề, cần key Kyma, tốn phí)" }
   },
   "options_page": "src/options.html",
   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }

@@ -60,19 +60,23 @@
   /* ---------- Thanh điều khiển ---------- */
   const bar = document.createElement('div');
   bar.className = 'philo-bar';
-  bar.innerHTML = '<b>Philomath</b> <span class="philo-bar-st">đang dịch…</span> <button data-a="mode">Chỉ tiếng Việt</button> <button data-a="hide">Ẩn bản dịch</button> <button data-a="retryall" hidden>Thử lại đoạn lỗi</button> <button data-a="redo" title="Xóa bản dịch đã lưu của trang này và dịch lại từ đầu">Dịch lại</button> <button data-a="close">×</button>';
+  bar.innerHTML = '<b>Philomath</b> <span class="philo-bar-st">đang dịch…</span> <button data-a="mode"><span class="l">Chỉ tiếng Việt</span><kbd data-cmd="mode"></kbd></button> <button data-a="hide"><span class="l">Ẩn bản dịch</span><kbd data-cmd="translate"></kbd></button> <button data-a="retryall" hidden>Thử lại đoạn lỗi</button> <button data-a="redo" title="Xóa bản dịch đã lưu của trang này và dịch lại từ đầu">Dịch lại</button> <button data-a="close">×</button>';
   document.body.appendChild(bar);
   const stEl = bar.querySelector('.philo-bar-st');
   const modeBtn = bar.querySelector('[data-a="mode"]');
   const hideBtn = bar.querySelector('[data-a="hide"]');
   const retryAllBtn = bar.querySelector('[data-a="retryall"]');
+  // Ghi phím tắt đang đặt ngay trên nút (Alt+M đổi chế độ, Alt+V ẩn/hiện bản dịch)
+  chrome.runtime.sendMessage({ type: 'philo:shortcuts' }).then((r) => {
+    bar.querySelectorAll('kbd[data-cmd]').forEach((k) => { k.textContent = r?.keys?.[k.dataset.cmd] || ''; });
+  }).catch(() => {});
   const failed = new Set(); // id đoạn đang hiện nút "Thử lại"
   function setViOnly(on) {
     document.documentElement.classList.toggle('philo-vi-only', on);
-    modeBtn.textContent = on ? 'Song ngữ' : 'Chỉ tiếng Việt';
+    modeBtn.querySelector('.l').textContent = on ? 'Song ngữ' : 'Chỉ tiếng Việt';
   }
   bar.addEventListener('click', (e) => {
-    const a = e.target.dataset.a;
+    const a = e.target.closest?.('[data-a]')?.dataset.a;
     if (a === 'mode') { if (!visible) toggle(true); setViOnly(!document.documentElement.classList.contains('philo-vi-only')); }
     if (a === 'hide') toggle();
     if (a === 'redo') redo();
@@ -95,7 +99,7 @@
     if (!visible) setViOnly(false); // ẩn bản dịch thì luôn trả về bản gốc tiếng Anh
     document.documentElement.classList.toggle('philo-hide', !visible);
     if (!document.body.contains(bar)) document.body.appendChild(bar);
-    hideBtn.textContent = visible ? 'Ẩn bản dịch' : 'Hiện bản dịch';
+    hideBtn.querySelector('.l').textContent = visible ? 'Ẩn bản dịch' : 'Hiện bản dịch';
   }
   let fbNote = ''; // model đang chọn hết lượt / lỗi: ghi đang dịch bằng model dự phòng nào
   function status() {

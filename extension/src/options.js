@@ -1,7 +1,7 @@
 const C = globalThis.PhiloCore;
 const $ = (id) => document.getElementById(id);
 const DEF = { provider: 'kyma', key: '', model: C.DEFAULT_MODEL, geminiKey: '', geminiModel: C.PROVIDERS.gemini.defaultModel,
-  display: 'bilingual', fontSize: 26, dub: false, dubSource: 'auto', duck: 0.15 };
+  display: 'bilingual', fontSize: 26, singleKeys: true, dub: false, dubSource: 'auto', duck: 0.15 };
 
 $('kymaSignup').href = C.KYMA_SIGNUP_URL;
 $('geminiSignup').href = C.PROVIDERS.gemini.signupUrl;
@@ -67,6 +67,7 @@ async function load() {
   $('glossary').value = C.glossaryToText(glossary || C.DEFAULT_GLOSSARY);
   $('display').value = cur.display;
   $('fontSize').value = cur.fontSize;
+  $('singleKeys').checked = cur.singleKeys !== false;
   $('dub').checked = !!cur.dub;
   $('dubSource').value = cur.dubSource === 'kyma' ? 'kyma' : 'auto';
   $('duck').value = Math.round((cur.duck ?? 0.15) * 100);
@@ -106,6 +107,7 @@ async function save() {
     geminiModel: cur.geminiModel || C.PROVIDERS.gemini.defaultModel,
     display: $('display').value,
     fontSize: Math.max(14, Math.min(60, Number($('fontSize').value) || 26)),
+    singleKeys: $('singleKeys').checked,
     dub: $('dub').checked,
     dubSource: $('dubSource').value,
     browserVoice: $('browserVoice').disabled ? (settings?.browserVoice || '') : $('browserVoice').value,
@@ -154,3 +156,25 @@ $('test').addEventListener('click', async () => {
 });
 
 load();
+
+// Mục Phím tắt: phím đang đặt cho từng lệnh (đọc lại mỗi khi quay về tab này, vì người dùng có thể vừa đổi phím)
+const KEY_LABEL = { translate: 'YouTube: bật/tắt phụ đề Việt. Bài viết: dịch trang, bấm lại để ẩn/hiện bản dịch', mode: 'Song ngữ / chỉ tiếng Việt', panel: 'Mở khung học',
+  selection: 'Dịch đoạn chữ đang bôi đen (mọi trang)', repeat: 'YouTube: nghe lại câu đang nói', options: 'Mở trang Cài đặt này', listen: 'Nghe và dịch tab này (cần key Kyma, tốn phí)' };
+async function showKeys() {
+  const cmds = (await chrome.commands?.getAll?.().catch(() => [])) || [];
+  const tb = $('keytable');
+  tb.replaceChildren();
+  for (const name of Object.keys(KEY_LABEL)) {
+    const c = cmds.find((x) => x.name === name);
+    if (!c) continue;
+    const tr = document.createElement('tr');
+    const k = document.createElement('td');
+    if (c.shortcut) { const kb = document.createElement('kbd'); kb.textContent = c.shortcut; k.append(kb); } else { k.textContent = 'chưa đặt'; k.className = 'none'; }
+    const d = document.createElement('td'); d.textContent = KEY_LABEL[name];
+    tr.append(k, d); tb.append(tr);
+  }
+}
+showKeys();
+window.addEventListener('focus', showKeys);
+$('chkeys').addEventListener('click', (e) => { e.preventDefault(); chrome.tabs.create({ url: /Edg\//.test(navigator.userAgent) ? 'edge://extensions/shortcuts' : 'chrome://extensions/shortcuts' }); });
+$('guide').addEventListener('click', (e) => { e.preventDefault(); chrome.tabs.create({ url: chrome.runtime.getURL('src/guide.html') }); });

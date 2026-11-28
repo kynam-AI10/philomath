@@ -7,7 +7,7 @@ const base = (s) => s.apiBase || KYMA_DEFAULT; // apiBase: chỉ dùng khi kiể
 
 const DEFAULTS = {
   provider: 'kyma', key: '', model: C.DEFAULT_MODEL, geminiKey: '', geminiModel: C.PROVIDERS.gemini.defaultModel,
-  display: 'bilingual', fontSize: 26,
+  display: 'bilingual', fontSize: 26, singleKeys: true,
   dub: false, dubSource: 'auto', duck: 0.15, kymaVoice: 'minimax-speech-turbo', kymaVoiceId: 'Vietnamese_kindhearted_girl',
 };
 
@@ -619,10 +619,14 @@ async function listenChunk(msg) {
 const isWatchUrl = (u) => /^https:\/\/www\.youtube\.com\/watch/.test(u || '');
 async function handleCommand(cmd, tab) {
   // Khung học phải mở ngay trong lúc người dùng vừa bấm phím (Chrome không cho mở sau một bước chờ)
-  if (cmd === 'panel' && tab?.id) return chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  if ((cmd === 'panel' || cmd === 'listen') && tab?.id) chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  if (cmd === 'panel' && tab?.id) return;
+  if (cmd === 'options') return chrome.runtime.openOptionsPage();
   tab ||= (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   if (!tab?.id) return;
   if (cmd === 'panel') return chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  if (cmd === 'selection') return translateSelection(tab);
+  if (cmd === 'listen') return listenCommand(tab);
   const yt = /^https:\/\/www\.youtube\.com\//.test(tab.url || '');
   if (cmd === 'translate') {
     if (isWatchUrl(tab.url)) return chrome.tabs.sendMessage(tab.id, { type: 'philo:toggle' }).catch(() => {});
@@ -636,6 +640,99 @@ async function handleCommand(cmd, tab) {
   }
   if (cmd === 'mode') return chrome.tabs.sendMessage(tab.id, { type: yt ? 'philo:mode' : 'philo:page-mode' }).catch(() => {});
   if (cmd === 'repeat' && yt) return chrome.tabs.sendMessage(tab.id, { type: 'philo:repeat' }).catch(() => {});
+}
+
+// Phím đang đặt cho từng lệnh (người dùng có thể đã đổi hoặc để trống): để giao diện trong trang ghi đúng phím
+async function shortcuts() {
+  const out = {};
+  for (const c of (await chrome.commands?.getAll?.().catch(() => [])) || []) if (c.name && c.shortcut) out[c.name] = c.shortcut;
+  return out;
+}
+
+// Phím "Nghe và dịch tab này": đang nghe thì dừng, chưa nghe thì bắt đầu (cần key Kyma)
+async function listenCommand(tab) {
+  if (listens.get(tab.id)?.active) return listenStop(tab.id);
+  try {
+    const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+    const r = await listenStart({ tabId: tab.id, streamId, title: tab.title, url: tab.url });
+    if (!r?.ok) selShow(tab.id, { err: r?.error || 'Không bắt đầu nghe được.' });
+  } catch (e) { selShow(tab.id, { err: 'Không thu được âm thanh tab: ' + (e.message || e) }); }
+}
+
+/* ---------------- Dịch đoạn bôi đen (phím Alt+W) ---------------- */
+
+const SEL_MAX = 3000; // ký tự; đoạn dài hơn thì chỉ dịch phần đầu
+function selGrab() {
+  // Chạy trong trang: lấy chữ đang bôi đen (kể cả trong ô nhập) và vị trí để đặt khung dịch ngay dưới
+  const a = document.activeElement;
+  let text = '', r = null;
+  if (a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && typeof a.selectionStart === 'number' && a.selectionEnd > a.selectionStart) {
+    text = a.value.slice(a.selectionStart, a.selectionEnd); r = a.getBoundingClientRect();
+  } else {
+    const s = getSelection();
+    text = String(s || '');
+    if (s && s.rangeCount && text.trim()) r = s.getRangeAt(0).getBoundingClientRect();
+  }
+  return { text, rect: r ? { left: r.left + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY } : null };
+}
+function selBubble(o) {
+  // Chạy trong trang: khung dịch nổi (trong shadow DOM để CSS của trang không làm vỡ). Esc, bấm ra ngoài hoặc × để đóng.
+  let host = document.getElementById('philo-sel');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'philo-sel';
+    host.attachShadow({ mode: 'open' });
+    document.documentElement.appendChild(host);
+    const close = (e) => {
+      if (e.type === 'keydown' ? e.key !== 'Escape' : e.composedPath().includes(host)) return;
+      host.remove(); removeEventListener('keydown', close, true); removeEventListener('mousedown', close, true);
+    };
+    addEventListener('keydown', close, true); addEventListener('mousedown', close, true);
+  }
+  if (o.rect) host._rect = o.rect;
+  const r = host._rect;
+  const W = Math.min(440, innerWidth - 24);
+  const left = r ? Math.max(scrollX + 12, Math.min(r.left, scrollX + innerWidth - W - 12)) : scrollX + innerWidth - W - 16;
+  const top = r ? (r.bottom - scrollY + 200 < innerHeight ? r.bottom + 8 : Math.max(scrollY + 8, r.top - 190)) : scrollY + 16;
+  Object.assign(host.style, { position: 'absolute', left: left + 'px', top: top + 'px', width: W + 'px', zIndex: 2147483647 });
+  const sh = host.shadowRoot;
+  sh.innerHTML = '<style>.b{font:15px/1.5 "Segoe UI",Roboto,system-ui,sans-serif;background:#1f1f22;color:#f4f4f5;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.35);padding:12px 14px;border:1px solid #3a3a40}'
+    + '.h{display:flex;align-items:center;gap:8px;font-size:12px;color:#f0a35e;font-weight:700;margin-bottom:6px}.h span{flex:1}.h kbd{font:11px ui-monospace,Consolas,monospace;border:1px solid #55555c;border-radius:4px;padding:0 4px;color:#d4d4d8;font-weight:400}'
+    + 'button{font:12px "Segoe UI",system-ui,sans-serif;background:#2c2c31;color:#f4f4f5;border:1px solid #4a4a50;border-radius:6px;padding:2px 8px;cursor:pointer}button:hover{border-color:#f0a35e}'
+    + '.s{color:#a1a1aa;font-size:12px;margin-bottom:6px;max-height:3.2em;overflow:hidden}.v{white-space:pre-wrap;max-height:300px;overflow:auto}.e{color:#ff8a80}.n{color:#a1a1aa;font-size:12px;margin-top:6px}[hidden]{display:none}</style>'
+    + '<div class="b"><div class="h"><span>Philomath · dịch đoạn bôi đen</span><kbd></kbd><button class="c" hidden>Chép</button><button class="x" title="Đóng (Esc)">×</button></div><div class="s"></div><div class="v"></div><div class="n" hidden></div></div>';
+  const k = sh.querySelector('kbd');
+  k.textContent = o.key || ''; k.hidden = !o.key;
+  sh.querySelector('.s').textContent = o.src ? (o.src.length > 160 ? o.src.slice(0, 160) + '…' : o.src) : '';
+  const v = sh.querySelector('.v');
+  v.textContent = o.err || o.msg || (o.loading ? 'Đang dịch…' : o.vi || '');
+  v.classList.toggle('e', !!o.err);
+  const n = sh.querySelector('.n');
+  n.textContent = o.note || ''; n.hidden = !o.note;
+  sh.querySelector('.x').onclick = () => host.remove();
+  const c = sh.querySelector('.c');
+  c.hidden = !o.vi;
+  c.onclick = () => navigator.clipboard.writeText(o.vi).then(() => { c.textContent = 'Đã chép'; }, () => { c.textContent = 'Không chép được'; });
+}
+const selShow = (tabId, o) => chrome.scripting.executeScript({ target: { tabId }, func: selBubble, args: [o] }).catch(() => {});
+
+async function translateSelection(tab) {
+  if (!/^(https?|file):/.test(tab.url || '')) return;
+  let sel;
+  try { sel = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: selGrab }))[0]?.result; } catch (e) { return; } // trang không cho chạy script
+  const key = (await shortcuts()).selection || '';
+  const src = (sel?.text || '').split(/\s+/).join(' ').trim().slice(0, SEL_MAX);
+  if (!src) return selShow(tab.id, { key, msg: 'Bôi đen một đoạn chữ tiếng Anh rồi bấm lại phím này để xem bản dịch.' });
+  const s = await getSettings();
+  if (!C.hasChatKey(s)) return selShow(tab.id, { key, src, rect: sel.rect, err: `Chưa có key ${C.chatProviderName(s)}. Bấm biểu tượng Philomath → Cài đặt để dán key.` });
+  selShow(tab.id, { key, src, rect: sel.rect, loading: true });
+  try {
+    const r = await kymaChat(s, [
+      { role: 'system', content: ['Dịch đoạn chữ người dùng bôi đen trên một trang web từ tiếng Anh sang tiếng Việt tự nhiên, dễ hiểu, đúng ngữ cảnh chuyên ngành.', C.glossaryForPrompt(s.glossary || []), 'Giữ nguyên tên riêng, mã, đường link. Viết tiếng Việt có dấu đầy đủ. Chỉ trả về bản dịch, không giải thích.'].join(' ') },
+      { role: 'user', content: src },
+    ], { max_tokens: 6000 });
+    selShow(tab.id, { key, src, vi: r.text.trim(), note: fallbackNote(r.fallback) });
+  } catch (e) { selShow(tab.id, { key, src, err: 'Không dịch được: ' + (e.message || e) }); }
 }
 chrome.commands?.onCommand.addListener((cmd, tab) => { handleCommand(cmd, tab); });
 
@@ -700,6 +797,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { ok: true, model: r.model, cost: r.cost, models };
       }
       case 'philo:open-options': chrome.runtime.openOptionsPage(); return { ok: true };
+      case 'philo:shortcuts': return { ok: true, keys: await shortcuts() };
+      case 'philo:open-guide': chrome.tabs.create({ url: chrome.runtime.getURL('src/guide.html') + (msg.hash || '') }); return { ok: true };
       case 'philo:open-panel': {
         await chrome.sidePanel.open({ tabId: msg.tabId });
         return { ok: true };

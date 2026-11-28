@@ -23,6 +23,7 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 | 💬 **Hỏi đáp** | Hỏi bằng tiếng Việt về nội dung. Câu trả lời có mốc thời gian, bấm vào là nhảy tới đoạn đó |
 | 📝 **Ghi chú** | Lưu câu thoại hay câu trả lời bằng một bấm, xuất ra Markdown |
 | 📄 **Dịch bài viết** | Song ngữ từng đoạn ngay trên trang, phần đang đọc được dịch trước |
+| ✍️ **Dịch đoạn bôi đen** | Bôi đen một câu ở bất kỳ trang nào, bấm `Alt+W`, bản dịch hiện ngay dưới |
 | 🎧 **Video không phụ đề** | Bấm biểu tượng Philomath → **Nghe và dịch tab này**: nghe tiếng, chép lời, dịch (thử nghiệm, trễ khoảng 10–12 giây) |
 | 💾 **Xem lại miễn phí** | Bản dịch lưu trong máy bạn, mở lại video không tốn tiền dịch lần hai |
 
@@ -42,12 +43,13 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 
 | Phím | Việc |
 |---|---|
-| `Alt+A` | YouTube: bật/tắt phụ đề Việt. Bài viết: dịch trang, bấm lại để ẩn/hiện bản dịch |
-| `Alt+S` | Đổi song ngữ / chỉ tiếng Việt |
-| `Alt+Q` | Mở khung học (lời thoại, hỏi đáp, ghi chú) |
-| `Alt+R` | YouTube: nghe lại câu đang nói |
+| `Alt+V` | YouTube: bật/tắt phụ đề Việt. Bài viết: dịch trang, bấm lại để ẩn/hiện bản dịch |
+| `Alt+M` | Đổi song ngữ / chỉ tiếng Việt |
+| `Alt+P` | Mở khung học (lời thoại, hỏi đáp, ghi chú) |
+| `Alt+W` | Dịch đoạn chữ đang bôi đen (mọi trang) |
+| tự đặt | Nghe lại câu (YouTube), Mở Cài đặt, Nghe và dịch tab: có sẵn lệnh, chưa gán phím |
 
-**Trên YouTube khi đang bật VI** (theo cách các công cụ học ngoại ngữ hay dùng; chỉ dùng phím YouTube không dùng, không chạy khi đang gõ chữ):
+**Trên YouTube khi đang bật VI** (theo cách các công cụ học ngoại ngữ hay dùng; chỉ dùng phím YouTube không dùng, không chạy khi đang gõ chữ, tắt được trong Cài đặt):
 
 | Phím | Việc |
 |---|---|
@@ -56,13 +58,14 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 | `Q` | Tự dừng cuối mỗi câu (bật/tắt). Dừng rồi thì `S` nghe lại, `K` nghe tiếp |
 | `R` | Lặp mãi câu đang nói (bật/tắt) |
 | `E` | Ẩn/hiện bản Việt: tự nghe và đọc tiếng Anh trước rồi mới xem bản dịch |
-| `V` | Song ngữ / chỉ tiếng Việt |
 | `[` / `]` | Chữ phụ đề nhỏ / to |
 | `X` | Chép câu đang nói (Anh + Việt) |
 | `G` | Lưu câu đang nói vào ghi chú |
 | `H` | Hiện bảng phím tắt |
 
-Nếu một phím `Alt+…` trùng với tiện ích khác thì trình duyệt để trống, bạn tự chọn phím khác ở trang đổi phím. Bấm biểu tượng Philomath để xem các phím đang dùng.
+Phím tắt ghi ngay trên giao diện: cạnh từng nút trong bảng chọn của biểu tượng Philomath, trên thanh dịch bài viết, chú thích nút VI và mục **Phím tắt** trong Cài đặt. Nếu một phím `Alt+…` trùng với tiện ích khác thì trình duyệt để trống, bạn tự chọn phím khác ở trang đổi phím.
+
+**Hướng dẫn có hình ngay trong tiện ích:** bấm biểu tượng Philomath → **Hướng dẫn**.
 
 > **Muốn lồng tiếng miễn phí, hãy dùng Microsoft Edge.** Edge có sẵn giọng tiếng Việt tự nhiên (HoaiMy, NamMinh). Chrome thường không có giọng Việt, khi đó Philomath dùng giọng của Kyma (tốn phí). Lồng tiếng đang hoàn thiện: giọng trình duyệt có thể đọc chưa đủ câu, giọng Kyma có lúc không phát.
 
@@ -102,6 +105,7 @@ Trong Cài đặt còn có nút tải toàn bộ danh sách model của nhà cun
 - **`extension/src/yt-content.js`:** nút VI, lớp phụ đề khớp từng khung hình, lồng tiếng, nhật ký độ trễ.
 - **`extension/src/sidepanel.*`:** khung học: lời thoại, hỏi đáp, ghi chú.
 - **`extension/src/page.js`:** dịch bài viết song ngữ.
+- **`extension/src/guide.html`:** trang hướng dẫn có hình; ảnh ở `extension/guide/`, chụp lại bằng `python tests/guide_shots.py <thư mục tạm>`.
 
 Chạy bộ kiểm:
 

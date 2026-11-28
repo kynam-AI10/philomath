@@ -269,3 +269,15 @@ function download(name, text, type) {
 }
 
 refresh();
+
+// Nhắc phím tắt ngay trong khung học
+chrome.commands?.getAll?.().then((cmds) => {
+  const k = Object.fromEntries(cmds.filter((c) => c.shortcut).map((c) => [c.name, c.shortcut]));
+  const el = document.getElementById('keyhint');
+  if (!el) return;
+  el.replaceChildren();
+  const add = (key, what) => { const b = document.createElement('kbd'); b.textContent = key; el.append(b, ' ' + what + '   '); };
+  if (k.panel) add(k.panel, 'mở khung này');
+  add('G', 'lưu câu đang nói');
+  add('H', 'xem phím (trên YouTube khi bật VI)');
+}).catch(() => {});

@@ -8,6 +8,10 @@
   <style>
     main { max-width: 720px; margin: 28px auto; padding: 0 16px; }
     header { margin-bottom: 18px; }
+    table.keys { border-collapse: collapse; width: 100%; margin: 6px 0; }
+    table.keys td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+    table.keys td:first-child { width: 120px; white-space: nowrap; }
+    table.keys .none { color: var(--muted); font-style: italic; }
   </style>
 </head>
 <body>
@@ -82,6 +86,14 @@
     <select id="browserVoice"><option value="">Tự chọn giọng tiếng Việt tốt nhất</option></select>
     <label for="duck">Âm lượng tiếng gốc khi lồng tiếng (%)</label>
     <input id="duck" type="number" min="0" max="100" step="5">
+  </section>
+
+  <section class="card" id="shortcuts">
+    <h2>5. Phím tắt</h2>
+    <p class="muted">Phím dùng ở mọi trang. Phím nào ghi "chưa đặt" (hoặc trùng với tiện ích khác) thì bấm <a href="#" id="chkeys">đổi phím</a> để tự chọn. <a href="#" id="guide">Xem hướng dẫn có hình</a>.</p>
+    <table class="keys" id="keytable"></table>
+    <label class="check"><input id="singleKeys" type="checkbox"> <span>Dùng phím một chữ trên YouTube khi đang bật VI (<kbd>A</kbd>/<kbd>D</kbd> câu trước/sau, <kbd>S</kbd> nghe lại, <kbd>Q</kbd> tự dừng, <kbd>R</kbd> lặp câu, <kbd>E</kbd> ẩn bản Việt, <kbd>[</kbd> <kbd>]</kbd> cỡ chữ, <kbd>X</kbd> chép câu, <kbd>G</kbd> lưu ghi chú, <kbd>H</kbd> bảng phím)</span></label>
+    <p class="muted">Bỏ chọn nếu bạn hay gõ phím khi xem hoặc dùng trình đọc màn hình. Phím một chữ không bao giờ chạy khi bạn đang gõ trong ô tìm kiếm, ô bình luận.</p>
   </section>
 
   <div class="row" style="justify-content:flex-start">
