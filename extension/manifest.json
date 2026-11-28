@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Philomath",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "Xem video YouTube và đọc bài viết tiếng Anh bằng tiếng Việt: phụ đề dịch theo ngữ cảnh, lồng tiếng, hỏi đáp, ghi chú.",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "unlimitedStorage", "sidePanel", "activeTab", "scripting", "tabCapture", "offscreen"],

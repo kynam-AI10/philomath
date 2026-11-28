@@ -74,3 +74,8 @@ html.philo-bilingual .philo-overlay .philo-en { display: inline-block; }
   box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
   display: none;
 }
+
+/* Phím E: ẩn bản Việt để tự nghe trước, vẫn hiện dòng tiếng Anh (kể cả khi đang chọn "chỉ tiếng Việt") */
+html.philo-hide-vi .philo-overlay .philo-vi { display: none !important; }
+html.philo-hide-vi .philo-overlay .philo-en { display: inline-block; font-size: calc(var(--philo-size) * .85); color: #fff; margin-bottom: 0; }
+.philo-toast b { color: #ffd54a; display: inline-block; min-width: 56px; }

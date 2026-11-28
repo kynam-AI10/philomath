@@ -106,7 +106,14 @@
   }
   function toast(text, ms = 6000) {
     if (!toastEl) { toastEl = document.createElement('div'); toastEl.className = 'philo-toast'; document.body.appendChild(toastEl); }
-    toastEl.textContent = text;
+    if (Array.isArray(text)) {
+      // Bảng phím: dựng bằng thẻ (YouTube chặn innerHTML), mỗi dòng "phím  việc"
+      toastEl.replaceChildren(...text.map((x) => {
+        const d = document.createElement('div');
+        if (Array.isArray(x)) { const b = document.createElement('b'); b.textContent = x[0] + ' '; d.append(b, x[1]); } else d.textContent = x;
+        return d;
+      }));
+    } else toastEl.textContent = text;
     toastEl.style.display = 'block';
     clearTimeout(toastEl._t);
     toastEl._t = setTimeout(() => { toastEl.style.display = 'none'; }, ms);
@@ -260,30 +267,9 @@
     if (msg.type === 'philo:toggle') { toggle().then(() => reply({ ok: true, active: !!st?.active })); return true; }
     // Sau "Dịch lại": luôn bật lại VI, kể cả khi trước đó đang tắt
     if (msg.type === 'philo:restart') { if (st?.active) stop(true); start().then(() => reply({ ok: true, active: !!st?.active })); return true; }
-    // Phím tắt Alt+S: đổi song ngữ / chỉ tiếng Việt (lưu vào Cài đặt, mọi tab YouTube cùng đổi)
-    if (msg.type === 'philo:mode') {
-      chrome.storage.local.get('settings').then(({ settings: cur }) => {
-        const display = (cur?.display || settings.display) === 'vi' ? 'bilingual' : 'vi';
-        chrome.storage.local.set({ settings: { ...(cur || {}), display } });
-        settings.display = display; applyStyle();
-        setChip(display === 'vi' ? 'Philomath: chỉ tiếng Việt' : 'Philomath: song ngữ', 1500);
-      });
-      reply({ ok: true }); return;
-    }
-    // Phím tắt Alt+R: nghe lại câu đang nói (vừa sang câu mới chưa tới 1 giây thì về câu trước)
-    if (msg.type === 'philo:repeat') {
-      const v = video();
-      if (v) {
-        const t = v.currentTime;
-        const ss = st?.sents || [];
-        let i = -1;
-        for (let k = 0; k < ss.length && ss[k].start <= t + 0.05; k++) i = k;
-        if (i > 0 && t - ss[i].start < 1) i--;
-        v.currentTime = i >= 0 ? ss[i].start : Math.max(0, t - 5);
-        v.play?.();
-      }
-      reply({ ok: true }); return;
-    }
+    // Phím tắt của trình duyệt (Alt+S, Alt+R): dùng chung việc với phím trên trang
+    if (msg.type === 'philo:mode') { toggleMode(); reply({ ok: true }); return; }
+    if (msg.type === 'philo:repeat') { keyAct('replay'); reply({ ok: true }); return; }
     if (msg.type === 'philo:time') { reply({ t: video()?.currentTime || 0, idx: st?.idx ?? -1 }); return; }
   });
 
@@ -296,6 +282,114 @@
     const pct = st.total ? Math.floor((st.done / st.total) * 100) : 0;
     const extra = [st.note, st.fbNote, st.skipped ? `${st.skipped} câu chưa dịch được, tắt rồi bật VI để thử lại` : ''].filter(Boolean).join(' · ');
     setChip(`Philomath: ${pct}% · đi trước ${C.fmtTime(ahead)}${extra ? ' · ' + extra : ''}`);
+  }
+
+  /* ---------- Phím tắt trên trang YouTube (khi đang bật VI) ----------
+     Theo cách các công cụ học ngoại ngữ hay dùng (Language Reactor: A/S/D; Trancy: tự dừng, lặp câu, cỡ chữ),
+     chỉ dùng phím YouTube không dùng; không chạy khi đang gõ chữ hoặc khi giữ Ctrl/Alt/Cmd. */
+  const KEYS = { a: 'prev', s: 'replay', d: 'next', q: 'autopause', r: 'loop', e: 'hidevi', v: 'mode', '[': 'smaller', ']': 'bigger', x: 'copy', g: 'note', h: 'help' };
+  const KEY_HELP = [
+    ['A / D', 'câu trước / câu sau'], ['S', 'nghe lại câu đang nói'], ['Q', 'tự dừng cuối mỗi câu (bật/tắt)'],
+    ['R', 'lặp mãi câu đang nói (bật/tắt)'], ['E', 'ẩn/hiện bản Việt (tự nghe trước rồi xem)'], ['V', 'song ngữ / chỉ tiếng Việt'],
+    ['[ / ]', 'chữ phụ đề nhỏ / to'], ['X', 'chép câu (Anh + Việt)'], ['G', 'lưu câu vào ghi chú'], ['H', 'xem bảng phím này'],
+    ['Alt+A', 'bật/tắt VI'], ['Alt+Q', 'mở khung học'],
+  ];
+  window.addEventListener('keydown', (e) => {
+    if (!st?.active || !st.sents.length || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
+    const el = e.composedPath?.()[0] || e.target;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ''))) return;
+    const act = KEYS[(e.key || '').toLowerCase()];
+    if (!act) return;
+    e.preventDefault(); e.stopPropagation();
+    keyAct(act);
+  }, true);
+
+  // Câu đang nói: câu cuối cùng đã bắt đầu (không tính khoảng giữ thêm sau câu)
+  function curIdx(t) {
+    const ss = st?.sents || [];
+    let i = -1;
+    for (let k = 0; k < ss.length && ss[k].start <= t + 0.05; k++) i = k;
+    return i;
+  }
+  function seekSent(i) {
+    const v = video();
+    if (!v || !st.sents.length) return;
+    i = Math.max(0, Math.min(st.sents.length - 1, i));
+    st.apDone = null; // nghe lại / sang câu khác: tự dừng lại ở cuối câu đó
+    if (st.loopId != null) st.loopId = st.sents[i].id; // đang lặp: lặp câu mới
+    v.currentTime = st.sents[i].start;
+    v.play?.();
+  }
+  function toggleMode() {
+    chrome.storage.local.get('settings').then(({ settings: cur }) => {
+      const display = (cur?.display || settings.display) === 'vi' ? 'bilingual' : 'vi';
+      chrome.storage.local.set({ settings: { ...(cur || {}), display } });
+      settings.display = display; applyStyle();
+      setChip(display === 'vi' ? 'Philomath: chỉ tiếng Việt' : 'Philomath: song ngữ', 1500);
+    });
+  }
+  function keyAct(act) {
+    const v = video();
+    if (!v) return;
+    const t = v.currentTime;
+    const i = curIdx(t);
+    const s = st?.sents?.[i];
+    if (act === 'replay') {
+      if (!st?.sents?.length) { v.currentTime = Math.max(0, t - 5); return; }
+      return seekSent(i > 0 && t - s.start < 1 ? i - 1 : Math.max(0, i));
+    }
+    if (!st?.active) return;
+    if (act === 'prev') return seekSent(i - 1);
+    if (act === 'next') return seekSent(i + 1);
+    if (act === 'autopause') {
+      st.autoPause = !st.autoPause; st.apDone = s && t >= s.end - 0.3 ? s.id : null;
+      return setChip(st.autoPause ? 'Philomath: tự dừng cuối mỗi câu (S nghe lại, K nghe tiếp)' : 'Philomath: tắt tự dừng', 2500);
+    }
+    if (act === 'loop') {
+      st.loopId = st.loopId == null && s ? s.id : null;
+      return setChip(st.loopId != null ? 'Philomath: đang lặp câu này (R để tắt)' : 'Philomath: tắt lặp câu', 2000);
+    }
+    if (act === 'hidevi') {
+      const on = document.documentElement.classList.toggle('philo-hide-vi');
+      return setChip(on ? 'Philomath: ẩn bản Việt (E để hiện)' : 'Philomath: hiện bản Việt', 1500);
+    }
+    if (act === 'mode') return toggleMode();
+    if (act === 'smaller' || act === 'bigger') {
+      chrome.storage.local.get('settings').then(({ settings: cur }) => {
+        const fontSize = Math.max(14, Math.min(60, (cur?.fontSize || settings.fontSize || 26) + (act === 'bigger' ? 2 : -2)));
+        chrome.storage.local.set({ settings: { ...(cur || {}), fontSize } });
+        settings.fontSize = fontSize; applyStyle();
+        setChip(`Philomath: cỡ chữ ${fontSize} px`, 1500);
+      });
+      return;
+    }
+    if (!s) return;
+    const vi = st.vi[s.id] || '';
+    if (act === 'copy') {
+      const txt = s.src + (vi ? String.fromCharCode(10) + vi : '');
+      navigator.clipboard.writeText(txt).then(() => setChip('Philomath: đã chép câu', 1500), () => setChip('Philomath: không chép được, bấm vào trang rồi thử lại', 2500));
+      return;
+    }
+    if (act === 'note') {
+      const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      chrome.storage.local.set({ ['note:' + id]: { id, createdAt: Date.now(), kind: 'video', title: st.title, videoId: st.videoId, url: location.href, type: 'line', text: vi || s.src, en: s.src, time: s.start } })
+        .then(() => setChip('Philomath: đã lưu câu vào ghi chú (xem ở khung học)', 2000));
+      return;
+    }
+    if (act === 'help') toast(['Phím tắt Philomath (khi đang bật VI):', ...KEY_HELP], 14000);
+  }
+  // Mỗi khung hình: tự dừng cuối câu, lặp câu
+  function learnTick(v, t) {
+    if (!st?.active || v.paused || v.seeking) return;
+    if (st.loopId != null) {
+      const ls = st.sents.find((x) => x.id === st.loopId);
+      if (!ls || t < ls.start - 1.5 || t > ls.end + 1.5) { st.loopId = null; setChip('Philomath: tắt lặp câu (đã tua đi chỗ khác)', 2000); }
+      else if (t >= ls.end - 0.05) { v.currentTime = ls.start; return; }
+    }
+    if (st.autoPause) {
+      const s = st.sents[curIdx(t)];
+      if (s && st.apDone !== s.id && t >= s.end - 0.12) { st.apDone = s.id; v.pause(); }
+    }
   }
 
   /* ---------- Vòng hiển thị theo khung hình ---------- */
@@ -329,6 +423,7 @@
     const v = video();
     if (!v || !overlay) return;
     const t = v.currentTime;
+    learnTick(v, t);
     const i = C.findAt(st.sents, t);
     if (i !== st.idx) {
       st.idx = i;

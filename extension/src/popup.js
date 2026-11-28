@@ -62,6 +62,6 @@ const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = 's
   $('keys').append('Phím tắt: ' + (keys.length ? keys.join(' · ') : 'chưa đặt') + ' · ');
   const ch = Object.assign(document.createElement('a'), { href: '#', textContent: 'đổi phím' });
   ch.onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); window.close(); };
-  $('keys').append(ch);
+  $('keys').append(ch, ' · Trên YouTube khi bật VI: bấm H xem thêm phím (A/S/D câu trước, nghe lại, câu sau; Q tự dừng; R lặp câu…)');
   $('opts').onclick = (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); };
 })();

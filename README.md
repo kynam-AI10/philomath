@@ -38,14 +38,31 @@ Nhiều video và tài liệu hay chỉ có tiếng Anh. Bật "Tự động d�
 
 ### Phím tắt
 
+**Ở mọi trang** (đổi phím ở `chrome://extensions/shortcuts`, Edge: `edge://extensions/shortcuts`):
+
 | Phím | Việc |
 |---|---|
 | `Alt+A` | YouTube: bật/tắt phụ đề Việt. Bài viết: dịch trang, bấm lại để ẩn/hiện bản dịch |
 | `Alt+S` | Đổi song ngữ / chỉ tiếng Việt |
 | `Alt+Q` | Mở khung học (lời thoại, hỏi đáp, ghi chú) |
-| `Alt+R` | YouTube: nghe lại câu đang nói (tua về đầu câu) |
+| `Alt+R` | YouTube: nghe lại câu đang nói |
 
-Đổi phím ở `chrome://extensions/shortcuts` (Edge: `edge://extensions/shortcuts`). Nếu phím trùng với tiện ích khác thì trình duyệt để trống, bạn tự chọn phím khác ở trang đó. Bấm biểu tượng Philomath để xem các phím đang dùng.
+**Trên YouTube khi đang bật VI** (theo cách các công cụ học ngoại ngữ hay dùng; chỉ dùng phím YouTube không dùng, không chạy khi đang gõ chữ):
+
+| Phím | Việc |
+|---|---|
+| `A` / `D` | Câu trước / câu sau |
+| `S` | Nghe lại câu đang nói |
+| `Q` | Tự dừng cuối mỗi câu (bật/tắt). Dừng rồi thì `S` nghe lại, `K` nghe tiếp |
+| `R` | Lặp mãi câu đang nói (bật/tắt) |
+| `E` | Ẩn/hiện bản Việt: tự nghe và đọc tiếng Anh trước rồi mới xem bản dịch |
+| `V` | Song ngữ / chỉ tiếng Việt |
+| `[` / `]` | Chữ phụ đề nhỏ / to |
+| `X` | Chép câu đang nói (Anh + Việt) |
+| `G` | Lưu câu đang nói vào ghi chú |
+| `H` | Hiện bảng phím tắt |
+
+Nếu một phím `Alt+…` trùng với tiện ích khác thì trình duyệt để trống, bạn tự chọn phím khác ở trang đổi phím. Bấm biểu tượng Philomath để xem các phím đang dùng.
 
 > **Muốn lồng tiếng miễn phí, hãy dùng Microsoft Edge.** Edge có sẵn giọng tiếng Việt tự nhiên (HoaiMy, NamMinh). Chrome thường không có giọng Việt, khi đó Philomath dùng giọng của Kyma (tốn phí). Lồng tiếng đang hoàn thiện: giọng trình duyệt có thể đọc chưa đủ câu, giọng Kyma có lúc không phát.
 
