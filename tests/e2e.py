@@ -73,6 +73,10 @@ class Mock(BaseHTTPRequestHandler):
             data = SILENT.read_bytes()
             self.send_response(200); self._cors(); self.send_header("Content-Type", "audio/mpeg"); self.send_header("X-Kyma-Cost-USD", "0.0004"); self.end_headers(); self.wfile.write(data); return
         stats["auth"].append(self.headers.get("Authorization", "")[7:] + "@" + ("gemini" if "/gemini/" in self.path else "kyma") + ":" + str(req.get("model")))
+        if req.get("model") == "daily-out" or self.headers.get("Authorization", "").endswith("daily-key"):
+            # Kiểu lỗi Gemini miễn phí hết lượt trong ngày (vòng 5, 28/11): 429 kèm quotaId theo ngày
+            self.send_response(429); self._cors(); self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(b'[{"error":{"code":429,"message":"You exceeded your current quota. Please retry in 39s.","status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}]'); return
         if req.get("model") == "broken-model":
             # Kiểu lỗi người dùng gặp 27/11: chọn model khác mặc định thì Kyma báo lỗi
             stats["broken"] += 1
@@ -98,7 +102,7 @@ class Mock(BaseHTTPRequestHandler):
             content = "```json\n" + json.dumps(out, ensure_ascii=False) + "\n```"
         elif "trợ lý học tập" in sysm:
             stats["qa"] += 1; time.sleep(0.5)
-            content = "Video không nói về điều này." if "pizza" in user else "Ý chính: tập trung vào một ngách trước [0:12], rồi mở rộng [1:05]."
+            content = "Video không nói về điều này." if "pizza" in user else "Ý chính: tập trung vào một ngách trước [0:12], rồi mở rộng [1:05]. Nhắc lại ở [0:30, 1:10]."
         else:
             stats["other"] += 1; content = "OK"
         body = json.dumps({"model": req.get("model"), "choices": [{"message": {"content": content}}], "usage": {"cost": 0.0005}}).encode()
@@ -257,6 +261,7 @@ with sync_playwright() as pw:
     srt = srt_path.read_text(encoding="utf-8")
     check("Xuất phụ đề: file .srt song ngữ đủ câu", dl.value.suggested_filename.endswith(".srt") and srt.count(" --> ") == len(st["sents"]) and "VI: " in srt,
           f"{dl.value.suggested_filename}, {srt.count(' --> ')} khối")
+    check("Xuất phụ đề: tên file ghi đúng model đã dịch, không ghi 'chưa đủ' khi đã dịch hết", settings["model"] in dl.value.suggested_filename and "chưa đủ" not in dl.value.suggested_filename, dl.value.suggested_filename)
     sp.locator("#lineList .line").nth(3).click()
     page.wait_for_timeout(800)
     cur = page.evaluate("document.querySelector('video').currentTime")
@@ -268,6 +273,7 @@ with sync_playwright() as pw:
     sp.wait_for_selector("#chat .a .ts", timeout=30000)
     ts = sp.locator("#chat .a .ts").count()
     check("Hỏi đáp: câu trả lời có mốc thời gian bấm được", ts >= 1, sp.locator("#chat .a").last.inner_text()[:90])
+    check("Hỏi đáp: hai mốc trong một ngoặc [0:30, 1:10] đều bấm được", ts == 4, f"{ts} mốc bấm được")
     sp.locator("#chat .a .ts").first.click(); page.wait_for_timeout(800)
     t_ts = int(sp.locator("#chat .a .ts").first.get_attribute("data-t"))
     cur = page.evaluate("document.querySelector('video').currentTime")
@@ -447,6 +453,17 @@ with sync_playwright() as pw:
         r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
         used = stats["auth"][n0:]
         check("Chọn Google Gemini: hỏi đáp gọi Gemini bằng key Gemini và model Gemini đã chọn", bool(r.get("ok")) and used == ["gem-key@gemini:gemini-flash-latest"], json.dumps(used))
+        # Hết lượt gọi trong ngày: sang model dự phòng ngay (không chờ 50 giây); cả hai cùng hết thì báo rõ, không thử mãi
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", {**gem, "geminiModel": "daily-out"})
+        n0 = len(stats["auth"]); t0 = time.time()
+        r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
+        check("Gemini hết lượt trong ngày: sang ngay model dự phòng, vẫn trả lời", bool(r.get("ok")) and stats["auth"][n0:] == ["gem-key@gemini:daily-out", "gem-key@gemini:gemini-flash-lite-latest"] and time.time() - t0 < 8,
+              f"{time.time() - t0:.1f} s | " + json.dumps(stats["auth"][n0:]))
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", {**gem, "geminiKey": "daily-key"})
+        n0 = len(stats["auth"]); t0 = time.time()
+        r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
+        check("Gemini hết lượt cả model dự phòng: báo rõ 'hết lượt gọi miễn phí trong ngày', không chờ lâu", not r.get("ok") and "hết lượt gọi miễn phí trong ngày" in (r.get("error") or "") and len(stats["auth"]) - n0 == 2 and time.time() - t0 < 8,
+              f"{time.time() - t0:.1f} s | {len(stats['auth']) - n0} lần gọi | " + (r.get("error") or "")[:90])
         bad = {**settings, "model": "broken-model"}
         opts.evaluate("s => chrome.storage.local.set({settings: s, modelFallback: null})", bad)
         n0 = len(stats["auth"])

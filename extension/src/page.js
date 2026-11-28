@@ -208,7 +208,8 @@
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === 'philo:page-batch') { msg.items.forEach((it) => render(it.id, it.vi)); status(); chrome.runtime.sendMessage({ type: 'philo:page-update' }).catch(() => {}); }
-    if (msg.type === 'philo:page-error') stEl.textContent = 'lỗi: ' + msg.error;
+    // Chỉ là báo đoạn hỏng của lượt vừa chạy: đếm theo mọi đoạn đang lỗi trên trang để thanh nổi khớp với trang
+    if (msg.type === 'philo:page-error') { if (msg.failedOnly && failed.size) status(); else stEl.textContent = 'lỗi: ' + msg.error; }
     if (msg.type === 'philo:page-wait') stEl.textContent = `${msg.name || 'Nhà cung cấp AI'} đang giới hạn số lần gọi, Philomath chờ khoảng ${msg.sec} giây rồi dịch tiếp…`;
     if (msg.type === 'philo:page-failed') (msg.ids || []).forEach(markFailed);
     if (msg.type === 'philo:get-state') { reply({ ok: true, kind: 'page', url: location.href, title: document.title, blocks: blocks.map((b) => b.src), vi }); return; }

@@ -128,11 +128,15 @@ $('exportSrt').onclick = async () => {
   const rec = r?.rec || null;
   const src = state?.sents?.length ? state : rec?.sents?.length ? rec : null;
   if (!src) return alert('Video này chưa được dịch. Bấm VI trên video để dịch trước.');
-  const srt = C.toSrt(src.sents, { ...(rec?.vi || {}), ...(state?.vi || {}) });
+  const vi = { ...(rec?.vi || {}), ...(state?.vi || {}) };
+  // Chưa dịch xong: hỏi trước, và ghi rõ "chưa đủ" trong tên file
+  const nAll = src.sents.length, nDone = src.sents.filter((x) => vi[x.id]).length;
+  if (nDone < nAll && !confirm(`Video mới dịch ${nDone}/${nAll} câu. Xuất phần đã dịch? Câu chưa dịch sẽ chỉ có tiếng Anh.`)) return;
+  const srt = C.toSrt(src.sents, vi);
   const name = (src.title || vid || 'video').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').slice(0, 80).trim();
   const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
   const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}h${p2(d.getMinutes())}`;
-  download(`${name} (Philomath song ngữ${rec?.model ? ', ' + rec.model : ''}, ${stamp}).srt`, srt, 'application/x-subrip');
+  download(`${name} (Philomath song ngữ${rec?.model ? ', ' + rec.model : ''}${nDone < nAll ? `, chưa đủ ${nDone} trên ${nAll} câu` : ''}, ${stamp}).srt`, srt, 'application/x-subrip');
 };
 $('exportLog').onclick = () => {
   if (!state?.log?.length) return alert('Chưa có nhật ký. Xem video một lúc rồi xuất.');
@@ -166,7 +170,10 @@ function mdLite(text) {
 function linkify(text) {
   // Markdown đơn giản: gạch đầu dòng, chữ đậm
   text = String(text).replace(/^\s*[*-]\s+/gm, '• ');
-  return esc(text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g, (m, t) => `<span class="ts" data-t="${C.parseTime(t)}">[${t}]</span>`);
+  // Mốc giờ bấm được, kể cả nhiều mốc trong một ngoặc: [11:14, 14:38]
+  const T = '\\d{1,2}:\\d{2}(?::\\d{2})?';
+  return esc(text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(new RegExp(`\\[(${T}(?:\\s*[,;]\\s*${T})*)\\]`, 'g'), (m, list) =>
+    '[' + list.replace(new RegExp(T, 'g'), (t) => `<span class="ts" data-t="${C.parseTime(t)}">${t}</span>`) + ']');
 }
 $('chat').addEventListener('click', async (e) => {
   const ts = e.target.closest('.ts');

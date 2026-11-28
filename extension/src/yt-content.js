@@ -211,6 +211,7 @@
         if (!had && st.idx >= 0 && st.sents[st.idx]?.id === it.id) logShown(st.sents[st.idx]);
       }
       st.done = msg.done; st.total = msg.total || st.total; st.cost = msg.cost ?? st.cost;
+      if (msg.items.length) st.note = ''; // dịch tiếp được rồi: bỏ dòng báo chờ / lỗi trên chip
       st.lastBatchAt = performance.now();
       if (st.firstAt == null && msg.items.length) {
         st.firstAt = performance.now();
@@ -220,11 +221,18 @@
       if (settings.dub && dubKyma()) prefetchTts();
     }
     if (msg.type === 'philo:status' && st && msg.videoId === st.videoId) {
-      if (msg.state === 'error') toast('Philomath: ' + msg.error, 8000);
+      // Chip giữ dòng báo (đang chờ / lỗi) cho tới khi dịch tiếp được, không để người dùng thấy đứng yên mà không rõ vì sao
+      if (msg.state === 'wait') { st.note = `${msg.name || 'Nhà cung cấp AI'} đang giới hạn số lần gọi, chờ ${msg.sec} giây`; updateChip(); }
+      if (msg.state === 'error') {
+        toast('Philomath: ' + msg.error, msg.fatal ? 20000 : 8000);
+        st.note = msg.fatal ? 'đã dừng: ' + msg.error : 'gặp lỗi, đang thử lại';
+        updateChip();
+      }
       if (msg.state === 'done') {
         st.done = msg.done; st.cost = msg.cost ?? st.cost;
         const costTxt = settings.provider === 'gemini' ? 'Google Gemini, không tính phí ở đây' : `${(st.cost || 0).toFixed(4)} USD`;
-        setChip(`Philomath: đã dịch xong ${msg.total} câu · ${costTxt}`, 5000);
+        if (msg.missing) setChip(`Philomath: dịch được ${msg.done}/${msg.total} câu · ${msg.missing} câu chưa dịch được, tắt rồi bật VI để thử lại · ${costTxt}`);
+        else setChip(`Philomath: đã dịch xong ${msg.total} câu · ${costTxt}`, 5000);
       }
     }
     if (msg.type === 'philo:get-state') {
@@ -247,7 +255,7 @@
     const ahead = C.bufferAhead(st.sents, doneIds, v?.currentTime || 0);
     const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
     if (pct >= 100) return;
-    setChip(`Philomath: ${pct}% · đi trước ${C.fmtTime(ahead)}`);
+    setChip(`Philomath: ${pct}% · đi trước ${C.fmtTime(ahead)}${st.note ? ' · ' + st.note : ''}`);
   }
 
   /* ---------- Vòng hiển thị theo khung hình ---------- */

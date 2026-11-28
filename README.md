@@ -47,7 +47,7 @@ Bạn trả thẳng cho Kyma theo mức dùng, hoặc dùng key Google Gemini (c
 | Dịch 1 giờ video | khoảng 0,36 USD | khoảng 0,12 USD | 0 USD (gói miễn phí, tùy tài khoản) |
 | Xem lại video đã dịch | 0 USD | 0 USD | 0 USD |
 
-Đo trên một video phỏng vấn 55 phút, 27/11/2026. Kyma đang giảm 50% giá `gemini-3.7-flash` tới 31/12/2026; từ 01/01/2027 khoảng 0,7 USD mỗi giờ video.
+Đo trên một video phỏng vấn 55 phút, 27/11/2026. Dịch một bài viết dài khoảng 110 đoạn bằng `gemini-3.7-flash` tốn khoảng 0,19 USD (đo 28/11/2026). Kyma đang giảm 50% giá `gemini-3.7-flash` tới 31/12/2026; từ 01/01/2027 khoảng 0,7 USD mỗi giờ video.
 
 Chấm 10 câu khó của cùng video (27/11/2026):
 
