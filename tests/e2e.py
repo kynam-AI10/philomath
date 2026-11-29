@@ -382,8 +382,16 @@ with sync_playwright() as pw:
     # ---------- "Dịch lại" luôn bật lại VI (kể cả khi đang tắt) ----------
     yt_id = ext_call("async () => (await chrome.tabs.query({url: 'https://www.youtube.com/*'}))[0].id")
     if page.evaluate("document.querySelector('.philo-btn').classList.contains('philo-on')"): page.click(".philo-btn")
+    # 0.3.1: "Dịch lại" giữ danh sách câu, chỉ xóa bản dịch (trình phát thật thường không tải lại phụ đề trong cùng trang)
+    ext_call("async () => chrome.runtime.sendMessage({type: 'philo:retranslate', videoId: 'FIXTURE01'})")
+    rec = ext_call("async () => { const r = (await chrome.storage.local.get('transcript:yt:FIXTURE01'))['transcript:yt:FIXTURE01']; return r && {n: r.sents.length, vi: Object.keys(r.vi).length}; }")
+    check("'Dịch lại': giữ danh sách câu, xóa bản dịch cũ", bool(rec) and rec["n"] > 0 and rec["vi"] == 0, json.dumps(rec))
+    page.evaluate("document.getElementById('movie_player').setOption = () => {}")  # trình phát không tải lại phụ đề
     r = ext_call("async (id) => chrome.tabs.sendMessage(id, {type: 'philo:restart'})", yt_id)
     check("Sau 'Dịch lại': nút VI tự bật", bool(r and r.get("active")) and page.evaluate("document.querySelector('.philo-btn').classList.contains('philo-on')"), json.dumps(r))
+    page.wait_for_timeout(2500)
+    nvi = ext_call("async () => Object.keys(((await chrome.storage.local.get('transcript:yt:FIXTURE01'))['transcript:yt:FIXTURE01'] || {}).vi || {}).length")
+    check("Sau 'Dịch lại': dịch lại được dù trình phát không tải lại phụ đề", bool(r and r.get("active")) and nvi > 0, f"{nvi} câu đã dịch lại")
 
     # ---------- Phím tắt (gọi thẳng hàm xử lý phím trong service worker; Playwright không bấm được phím của trình duyệt) ----------
     def sw_eval(code, arg=None):
@@ -443,6 +451,8 @@ with sync_playwright() as pw:
     page.keyboard.press("h"); page.wait_for_timeout(300)
     tt = page.evaluate("document.querySelector('.philo-toast')?.innerText || ''")
     check("Phím H: hiện bảng phím tắt, có cả phím Alt đang đặt", "Phím tắt Philomath" in tt and "lặp" in tt and "Alt+V" in tt and "Alt+W" in tt, tt[:60].replace(chr(10), ' | '))
+    page.keyboard.press("h"); page.wait_for_timeout(300)
+    check("Phím H lần hai: đóng bảng phím", page.evaluate("getComputedStyle(document.querySelector('.philo-toast')).display") == "none")
     page.evaluate("document.querySelector('.philo-toast').style.display = 'none'")
     # 0.3.0: phím theo vị trí (Caps Lock vẫn chạy), bỏ phím V, G lấy câu trước nếu câu vừa hiện < 1 giây, tắt được phím một chữ
     vt = lambda: page.evaluate("document.querySelector('video').currentTime")
@@ -673,6 +683,7 @@ with sync_playwright() as pw:
     pop = ctx.new_page(); pop.goto(f"chrome-extension://{ext_id}/src/popup.html"); pop.wait_for_timeout(600)
     pop.screenshot(path=str(OUT / "06-popup.png"))
     kr = pop.inner_text("#keyrows")
+    check("Popup ở trang không phải video: không hiện nút 'Dịch video này'", not pop.is_visible("#video"))
     check("Popup ghi đủ 4 phím chính", all(x in kr for x in ["Alt+V", "Alt+M", "Alt+P", "Alt+W"]), kr.replace(chr(10), " ")[:90])
     gd = ctx.new_page(); gd.goto(f"chrome-extension://{ext_id}/src/guide.html"); gd.wait_for_timeout(800)
     bad = gd.evaluate("[...document.images].filter((i) => !i.complete || !i.naturalWidth).map((i) => i.src)")

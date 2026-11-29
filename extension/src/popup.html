@@ -10,7 +10,9 @@
     .stack button { width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .stack button kbd { flex: 0 0 auto; font-weight: 400; }
     .stack button.primary kbd { border-color: rgba(255,255,255,.55); color: #fff; }
+    .stack button[hidden] { display: none; }
     kbd:empty { display: none; }
+    .keys a.set { font-size: 12px; }
     .keys { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; font-size: 12px; }
     .keys .row1 { display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; align-items: center; }
     .keys .t { font-weight: 600; margin-bottom: 4px; display: flex; justify-content: space-between; }

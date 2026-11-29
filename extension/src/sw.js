@@ -764,7 +764,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const old = jobs.get(msg.videoId);
         if (old) { old.stopped = true; old.dead = true; }
         jobs.delete(msg.videoId);
-        await chrome.storage.local.remove(recKey(msg.videoId));
+        // Giữ danh sách câu, chỉ xóa bản dịch: dịch lại không phải chờ trình phát tải lại phụ đề (YouTube thường không tải lại trong cùng trang)
+        const keep = old?.sents?.length ? old : await loadRecord(msg.videoId);
+        if (keep?.sents?.length) {
+          await chrome.storage.local.set({ [recKey(msg.videoId)]: { videoId: msg.videoId, title: keep.title || '', sents: keep.sents, vi: {}, ctx: null, cost: 0, updatedAt: Date.now(), complete: false } });
+        } else await chrome.storage.local.remove(recKey(msg.videoId));
         return { ok: true };
       }
       case 'philo:ask': return ask(msg);

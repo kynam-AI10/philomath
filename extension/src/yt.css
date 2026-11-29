@@ -8,6 +8,7 @@
   vertical-align: top;
   letter-spacing: .5px;
   margin-left: 10px !important; /* cách xa công tắc "Tự động phát" của YouTube, tránh bấm nhầm */
+  margin-right: 6px !important; /* tách khỏi nút CC bên phải */
 }
 .philo-btn.philo-on { color: #ffd54a !important; opacity: 1; text-shadow: 0 0 6px rgba(255, 213, 74, .6); }
 

@@ -63,15 +63,18 @@ const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = 's
   // 4 phím chính luôn hiện (chưa có phím thì ghi "chưa đặt"); lệnh phụ chỉ hiện khi người dùng đã tự đặt
   const rows = [['translate', 'dịch video / dịch trang, bấm lại để tắt'], ['mode', 'song ngữ / chỉ tiếng Việt'], ['panel', 'mở khung học'], ['selection', 'dịch đoạn chữ đang bôi đen'],
     ['repeat', 'nghe lại câu (YouTube)', 1], ['listen', 'nghe và dịch tab', 1], ['options', 'mở Cài đặt', 1]];
+  const openTab = (url) => (e) => { e.preventDefault(); chrome.tabs.create({ url }); window.close(); };
+  const openKeys = openTab(/Edg\//.test(navigator.userAgent) ? 'edge://extensions/shortcuts' : 'chrome://extensions/shortcuts');
   for (const [name, what, opt] of rows) {
     if (opt && !sc[name]) continue;
-    const k = document.createElement('kbd');
-    k.textContent = sc[name] || 'chưa đặt';
+    // Phím chưa đặt (trình duyệt không tự gán phím mới khi nâng cấp tiện ích): bấm để tự gán
+    let k;
+    if (sc[name]) { k = document.createElement('kbd'); k.textContent = sc[name]; }
+    else { k = document.createElement('a'); k.href = '#'; k.className = 'set'; k.textContent = 'chưa đặt · bấm để gán'; k.onclick = openKeys; }
     const d = document.createElement('span'); d.textContent = what;
     $('keyrows').append(k, d);
   }
-  const openTab = (url) => (e) => { e.preventDefault(); chrome.tabs.create({ url }); window.close(); };
-  $('chkeys').onclick = openTab(/Edg\//.test(navigator.userAgent) ? 'edge://extensions/shortcuts' : 'chrome://extensions/shortcuts');
+  $('chkeys').onclick = openKeys;
   $('guide').onclick = openTab(chrome.runtime.getURL('src/guide.html'));
   $('opts').onclick = (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); };
 })();

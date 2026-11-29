@@ -105,6 +105,7 @@
   }
   function toast(text, ms = 6000) {
     if (!toastEl) { toastEl = document.createElement('div'); toastEl.className = 'philo-toast'; document.body.appendChild(toastEl); }
+    delete toastEl.dataset.help;
     if (Array.isArray(text)) {
       // Bảng phím: dựng bằng thẻ (YouTube chặn innerHTML), mỗi dòng "phím  việc"
       toastEl.replaceChildren(...text.map((x) => {
@@ -173,7 +174,10 @@
     btn?.classList.add('philo-on');
     document.documentElement.classList.add('philo-active');
     setChip('Philomath: đang lấy phụ đề tiếng Anh…');
-    const cap = await getEnglishCaptions(videoId);
+    // Đã có bản lưu (kể cả sau "Dịch lại"): dùng danh sách câu đã lưu, không phải chờ trình phát tải lại phụ đề
+    const saved = (await chrome.runtime.sendMessage({ type: 'philo:record', videoId }).catch(() => null))?.rec;
+    if (!live()) return;
+    const cap = saved?.sents?.length ? { saved: true } : await getEnglishCaptions(videoId);
     if (!live()) return;
     if (!cap || cap.none || cap.failed) {
       stop(true);
@@ -184,8 +188,8 @@
     }
     const info = await askMain('get-tracks');
     if (!live()) return;
-    st.title = info?.title || document.title.replace(/ - YouTube$/, '');
-    st.sents = parseCaptions(cap);
+    st.title = info?.title || saved?.title || document.title.replace(/ - YouTube$/, '');
+    st.sents = cap.saved ? saved.sents : parseCaptions(cap);
     if (!st.sents.length) { stop(true); toast('Phụ đề trống. Thử bật CC rồi bấm VI lần nữa.'); return; }
     st.total = st.sents.length;
     const words = C.countWords(st.sents);
@@ -400,7 +404,12 @@
         .then(() => setChip('Philomath: đã lưu câu vào ghi chú (xem ở khung học)', 2000));
       return;
     }
-    if (act === 'help') { loadShortcuts().then(() => toast(helpRows(), 16000)); return; }
+    if (act === 'help') {
+      // Bấm H lần nữa khi bảng phím đang mở: đóng bảng
+      if (toastEl?.style.display === 'block' && toastEl.dataset.help) { toastEl.style.display = 'none'; clearTimeout(toastEl._t); return; }
+      loadShortcuts().then(() => { toast(helpRows(), 16000); toastEl.dataset.help = '1'; });
+      return;
+    }
   }
   // Mỗi khung hình: tự dừng cuối câu, lặp câu
   function learnTick(v, t) {
