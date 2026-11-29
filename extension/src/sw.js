@@ -32,13 +32,15 @@ function chatCfg(s) {
   if (s.provider === 'gemini') {
     const model = s.geminiModel || C.PROVIDERS.gemini.defaultModel;
     return { provider: 'gemini', name: 'Google Gemini', base: s.geminiBase || C.PROVIDERS.gemini.base, key: s.geminiKey, model,
-      fallback: model === C.PROVIDERS.gemini.defaultModel ? '' : C.PROVIDERS.gemini.defaultModel, waits: [0, 5000, 15000, 30000] };
+      fallback: model === C.PROVIDERS.gemini.defaultModel ? '' : C.PROVIDERS.gemini.defaultModel, waits: [0, 5000, 15000, 30000],
+      timeout: s.reqTimeoutMs || GEMINI_TIMEOUT };
   }
   // Model người dùng chọn lỗi thì tự dùng model mặc định (đã kiểm) để vẫn dịch được
   // Dự phòng là model rẻ (lite); đang dùng chính lite thì dự phòng là model mặc định
   const model = s.model || C.DEFAULT_MODEL;
   return { provider: 'kyma', name: 'Kyma', base: base(s), key: s.key, model,
-    fallback: s.fallbackModel || (model === C.BACKUP_MODEL ? C.DEFAULT_MODEL : C.BACKUP_MODEL), waits: [0, 2000, 5000] };
+    fallback: s.fallbackModel || (model === C.BACKUP_MODEL ? C.DEFAULT_MODEL : C.BACKUP_MODEL), waits: [0, 2000, 5000],
+    timeout: s.reqTimeoutMs || REQ_TIMEOUT };
 }
 
 async function getSettings() {
@@ -66,6 +68,10 @@ class KymaError extends Error {
 }
 
 const REQ_TIMEOUT = 150000; // một lần gọi quá 150 giây thì coi là treo, báo lỗi và thử lại
+// Gemini trả lời dạng dòng chảy nên một lô bình thường xong sớm hơn nhiều; 90 giây chưa xong thì coi là treo (QA 30/11: chờ 150 giây × nhiều lần)
+const GEMINI_TIMEOUT = 90000;
+const hungAt = new Map(); // model → lúc vừa treo
+const HUNG_SKIP_MS = 5 * 60000;
 
 // Chrome tắt service worker khi 30 giây không có sự kiện / lệnh API nào (kể cả lúc đang chờ AI trả lời hay đang chờ thử lại).
 // Còn việc gọi AI thì cứ 20 giây gọi một lệnh API nhẹ để Chrome không tắt giữa chừng (lỗi "đứng yên không báo gì", QA 28/11).
@@ -112,7 +118,11 @@ async function kymaChatOnce(s, messages, { model, max_tokens = 12000, json = fal
   const c = s.chat || chatCfg(s);
   const stream = c.provider === 'gemini'; // Kyma: giữ câu trả lời thường (cần usage.cost để tính phí)
   if (!c.key) throw new KymaError(`Chưa nhập key ${c.name}. Mở Cài đặt của Philomath để dán key.`, 401);
-  const models = [model || c.model, noFallback ? '' : c.fallback].filter((m, i, a) => m && a.indexOf(m) === i);
+  let models = [model || c.model, noFallback ? '' : c.fallback].filter((m, i, a) => m && a.indexOf(m) === i);
+  const wanted = models[0];
+  // Model vừa treo trong 5 phút gần đây: dùng thẳng model dự phòng, không để lô nào cũng chờ cả phút rồi mới chuyển
+  const skipHung = models.length > 1 && Date.now() - (hungAt.get(wanted) || 0) < HUNG_SKIP_MS;
+  if (skipHung) models = models.slice(1);
   let lastErr;
   const dailyHit = new Set(); // chỉ coi là "hết lượt trong ngày" khi mọi model đều hết, không phải chỉ model cuối
   for (const m of models) {
@@ -127,7 +137,7 @@ async function kymaChatOnce(s, messages, { model, max_tokens = 12000, json = fal
       // Người dùng đã tắt VI / bấm "Dịch lại": không gửi thêm yêu cầu nào cho lượt này
       if (cancel?.()) throw new KymaError('Đã dừng', 499);
       const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), REQ_TIMEOUT);
+      const timer = setTimeout(() => ac.abort(), c.timeout || REQ_TIMEOUT);
       try {
         const r = await fetch(`${c.base}/chat/completions`, {
           method: 'POST',
@@ -165,14 +175,19 @@ async function kymaChatOnce(s, messages, { model, max_tokens = 12000, json = fal
         await addUsage(cost); // tính phí trước: JSON hỏng vẫn đã tốn tiền
         const data = json ? C.parseJsonLoose(text) : null; // JSON hỏng → ném lỗi → thử lại
         let fallback = null; // đã phải dùng model dự phòng: báo lên chip / thanh nổi, không chỉ trong Cài đặt
-        if (m !== models[0]) { noteFallback(models[0], m, lastErr); fallback = { wanted: models[0], used: m, daily: !!lastErr?.daily }; }
+        if (m !== wanted) { noteFallback(wanted, m, lastErr || `${wanted} vừa không trả lời`); fallback = { wanted, used: m, daily: !!lastErr?.daily, slow: skipHung || !!lastErr?.slow }; }
         // Có nhà cung cấp không báo lỗi với tên model lạ mà lặng lẽ trả lời bằng model khác: vẫn ghi lại để báo
         else if (d.model && !sameModel(m, d.model)) noteFallback(m, d.model, `${c.name} không có model ${m} nên đã trả lời bằng ${d.model}`);
         return { text, cost, model: m, data, fallback };
       } catch (e) {
         clearTimeout(timer);
         if (e instanceof KymaError && [401, 402, 403].includes(e.status)) throw e;
-        lastErr = e?.name === 'AbortError' ? new KymaError(`${c.name} không trả lời sau ${REQ_TIMEOUT / 1000} giây (model ${m}). Philomath sẽ thử lại.`, 0) : e;
+        if (e?.name !== 'AbortError') { lastErr = e; continue; }
+        lastErr = new KymaError(`${c.name} không trả lời sau ${Math.round((c.timeout || REQ_TIMEOUT) / 1000)} giây (model ${m}). Philomath sẽ thử lại.`, 0);
+        lastErr.slow = true;
+        hungAt.set(m, Date.now());
+        // Model treo: còn model dự phòng thì chuyển sang ngay, không chờ thêm mấy lượt nữa (mỗi lượt cả phút)
+        if (m !== models[models.length - 1]) break;
       }
     }
   }
@@ -190,7 +205,8 @@ function sameModel(a, b) {
 // Câu ngắn báo trên chip / thanh nổi khi lượt dịch phải dùng model dự phòng
 function fallbackNote(fb) {
   if (!fb) return '';
-  return fb.daily ? `${fb.wanted} hết lượt miễn phí hôm nay, đang dịch bằng ${fb.used}` : `${fb.wanted} đang lỗi, đang dịch bằng ${fb.used}`;
+  if (fb.daily) return `${fb.wanted} hết lượt miễn phí hôm nay, đang dịch bằng ${fb.used}`;
+  return fb.slow ? `${fb.wanted} trả lời quá chậm, đang dịch bằng ${fb.used}` : `${fb.wanted} đang lỗi, đang dịch bằng ${fb.used}`;
 }
 
 // Model người dùng chọn bị lỗi nên đã dùng model dự phòng: ghi lại để Cài đặt báo cho người dùng

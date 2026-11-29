@@ -263,6 +263,7 @@
       }
       if (msg.state === 'skipped') { st.skipped = msg.skipped; if (!st.fatal) st.note = ''; updateChip(); }
       if (msg.state === 'done') {
+        st.finished = true;
         st.done = msg.done; st.cost = msg.cost ?? st.cost;
         const costTxt = settings.provider === 'gemini' ? 'Google Gemini, không tính phí ở đây' : `${(st.cost || 0).toFixed(4)} USD`;
         if (msg.missing) { st.skipped = msg.missing; if (!st.fatal) st.note = ''; updateChip(); }
@@ -285,6 +286,13 @@
     if (msg.type === 'philo:time') { reply({ t: video()?.currentTime || 0, idx: st?.idx ?? -1 }); return; }
   });
 
+  // Hơn 20 giây không có câu dịch mới mà chưa xong, chưa có câu báo nào khác: AI đang trả lời chậm (QA 30/11: đứng 0% hơn 3 phút không nói gì)
+  function isSlow() {
+    if (!st || !st.active || !st.started || st.note || st.fatal || st.finished || (st.total && st.done >= st.total)) return false;
+    return performance.now() - (st.lastBatchAt ?? st.startedAt ?? performance.now()) > (settings.slowNoteMs || 20000);
+  }
+  setInterval(() => { if (st?.active && st.started && isSlow() !== !!st.slowShown) updateChip(); }, 2000);
+
   function updateChip() {
     if (!st || !st.active) return;
     const v = video();
@@ -292,7 +300,8 @@
     const ahead = C.bufferAhead(st.sents, doneIds, v?.currentTime || 0);
     if (st.total && st.done >= st.total) return;
     const pct = st.total ? Math.floor((st.done / st.total) * 100) : 0;
-    const extra = [st.note, st.fbNote, st.skipped ? `${st.skipped} câu chưa dịch được, tắt rồi bật VI để thử lại` : ''].filter(Boolean).join(' · ');
+    st.slowShown = isSlow();
+    const extra = [st.note, st.slowShown ? 'AI trả lời chậm, Philomath vẫn đang chờ' : '', st.fbNote,st.skipped ? `${st.skipped} câu chưa dịch được, tắt rồi bật VI để thử lại` : ''].filter(Boolean).join(' · ');
     setChip(`Philomath: ${pct}% · đi trước ${C.fmtTime(ahead)}${extra ? ' · ' + extra : ''}`);
   }
 

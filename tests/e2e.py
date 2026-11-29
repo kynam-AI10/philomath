@@ -28,7 +28,7 @@ def check(name, ok, detail=""):
     print(("ĐẠT  " if ok else "HỎNG ") + name + (f" — {detail}" if detail else ""), flush=True)
 
 # ---------------- Máy chủ giả Kyma ----------------
-stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0, "nodau_sent": 0, "auth": [], "broken": 0, "stream": 0, "slow": 0, "sel": 0}
+stats = {"ctx": 0, "translate": 0, "page": 0, "qa": 0, "tts": 0, "tts_429": 0, "tts_live": 0, "tts_max": 0, "tts_voice": "", "other": 0, "translated_ids": 0, "fail_turbo": False, "tts_hd": 0, "tts_502": 0, "cjk_sent": 0, "nodau_sent": 0, "auth": [], "broken": 0, "stream": 0, "slow": 0, "sel": 0, "hang": 0}
 tts_lock = threading.Lock()
 SILENT = FIX / "silent.mp3"
 if not SILENT.exists():
@@ -82,6 +82,9 @@ class Mock(BaseHTTPRequestHandler):
             # Kiểu lỗi Gemini miễn phí hết lượt trong ngày (vòng 5, 28/11): 429 kèm quotaId theo ngày
             self.send_response(429); self._cors(); self.send_header("Content-Type", "application/json"); self.end_headers()
             self.wfile.write(b'[{"error":{"code":429,"message":"You exceeded your current quota. Please retry in 39s.","status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}]'); return
+        if req.get("model") == "hang-model":
+            # Kiểu Gemini QA 30/11: không trả lời gì (đứng 0% mấy phút); bản kiểm đặt thời gian chờ ngắn hơn 12 giây
+            stats["hang"] += 1; time.sleep(12); return
         if req.get("model") == "broken-model":
             # Kiểu lỗi người dùng gặp 27/11: chọn model khác mặc định thì Kyma báo lỗi
             stats["broken"] += 1
@@ -392,6 +395,29 @@ with sync_playwright() as pw:
     page.wait_for_timeout(2500)
     nvi = ext_call("async () => Object.keys(((await chrome.storage.local.get('transcript:yt:FIXTURE01'))['transcript:yt:FIXTURE01'] || {}).vi || {}).length")
     check("Sau 'Dịch lại': dịch lại được dù trình phát không tải lại phụ đề", bool(r and r.get("active")) and nvi > 0, f"{nvi} câu đã dịch lại")
+
+    # ---------- 0.3.2: AI không trả lời (QA 30/11) — chip báo chậm, rồi chuyển sang model dự phòng ----------
+    if not REAL_KEY:
+        page.click(".philo-btn")  # tắt VI
+        ext_call("async () => chrome.runtime.sendMessage({type: 'philo:retranslate', videoId: 'FIXTURE01'})")
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", {**settings, "model": "hang-model", "reqTimeoutMs": 9000, "slowNoteMs": 2000})
+        page.wait_for_timeout(300)
+        h0 = stats["hang"]; t0 = time.time()
+        ext_call("async (id) => chrome.tabs.sendMessage(id, {type: 'philo:restart'})", yt_id)
+        try: page.wait_for_function("(document.querySelector('.philo-chip')?.textContent || '').includes('AI trả lời chậm')", timeout=8000); slow_ok = True
+        except Exception: slow_ok = False
+        check("AI không trả lời: chip trên video báo 'AI trả lời chậm, Philomath vẫn đang chờ'", slow_ok and stats["hang"] > h0,
+              f"sau {time.time() - t0:.1f} s | " + page.inner_text(".philo-chip")[:110])
+        try: page.wait_for_function(VI_JS.replace('REAL', 'false'), timeout=25000); fb_ok = True
+        except Exception: fb_ok = False
+        t_fb = time.time() - t0
+        try: page.wait_for_function("(document.querySelector('.philo-chip')?.textContent || '').includes('trả lời quá chậm')", timeout=8000)
+        except Exception: pass
+        chip = page.inner_text(".philo-chip")
+        check("Model treo: chuyển sang model dự phòng sau một lần chờ (không thử lại model treo nhiều lần)", fb_ok and t_fb < 22 and "trả lời quá chậm" in chip and "gemini-3.5-flash-lite" in chip,
+              f"phụ đề Việt sau {t_fb:.1f} s, {stats['hang'] - h0} lần gọi model treo | " + chip[:110])
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", settings)
+        page.wait_for_timeout(500)
 
     # ---------- Phím tắt (gọi thẳng hàm xử lý phím trong service worker; Playwright không bấm được phím của trình duyệt) ----------
     def sw_eval(code, arg=None):
