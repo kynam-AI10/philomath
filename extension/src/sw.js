@@ -70,8 +70,13 @@ class KymaError extends Error {
 const REQ_TIMEOUT = 150000; // một lần gọi quá 150 giây thì coi là treo, báo lỗi và thử lại
 // Gemini trả lời dạng dòng chảy nên một lô bình thường xong sớm hơn nhiều; 90 giây chưa xong thì coi là treo (QA 30/11: chờ 150 giây × nhiều lần)
 const GEMINI_TIMEOUT = 90000;
-const hungAt = new Map(); // model → lúc vừa treo
-const HUNG_SKIP_MS = 5 * 60000;
+// Model vừa treo (5 phút) hoặc hết lượt miễn phí trong ngày (1 giờ): các lô sau dùng thẳng model dự phòng, chip ghi một lý do
+// thống nhất thay vì lô báo "hết lượt", lô báo "đang lỗi" (QA 30/11)
+const trouble = new Map(); // key|model → { until, why: 'slow' | 'daily' }
+const SKIP_MS = { slow: 5 * 60000, daily: 60 * 60000 };
+const troubleKey = (c, m) => `${c.provider}|${String(c.key).slice(-8)}|${m}`;
+function markTrouble(c, m, why) { trouble.set(troubleKey(c, m), { until: Date.now() + SKIP_MS[why], why }); }
+function troubleOf(c, m) { const t = trouble.get(troubleKey(c, m)); return t && Date.now() < t.until ? t.why : ''; }
 
 // Chrome tắt service worker khi 30 giây không có sự kiện / lệnh API nào (kể cả lúc đang chờ AI trả lời hay đang chờ thử lại).
 // Còn việc gọi AI thì cứ 20 giây gọi một lệnh API nhẹ để Chrome không tắt giữa chừng (lỗi "đứng yên không báo gì", QA 28/11).
@@ -120,9 +125,9 @@ async function kymaChatOnce(s, messages, { model, max_tokens = 12000, json = fal
   if (!c.key) throw new KymaError(`Chưa nhập key ${c.name}. Mở Cài đặt của Philomath để dán key.`, 401);
   let models = [model || c.model, noFallback ? '' : c.fallback].filter((m, i, a) => m && a.indexOf(m) === i);
   const wanted = models[0];
-  // Model vừa treo trong 5 phút gần đây: dùng thẳng model dự phòng, không để lô nào cũng chờ cả phút rồi mới chuyển
-  const skipHung = models.length > 1 && Date.now() - (hungAt.get(wanted) || 0) < HUNG_SKIP_MS;
-  if (skipHung) models = models.slice(1);
+  // Model vừa treo / vừa hết lượt trong ngày: dùng thẳng model dự phòng, không để lô nào cũng chờ rồi mới chuyển
+  const skipWhy = models.length > 1 ? troubleOf(c, wanted) : '';
+  if (skipWhy) models = models.slice(1);
   let lastErr;
   const dailyHit = new Set(); // chỉ coi là "hết lượt trong ngày" khi mọi model đều hết, không phải chỉ model cuối
   for (const m of models) {
@@ -162,6 +167,7 @@ async function kymaChatOnce(s, messages, { model, max_tokens = 12000, json = fal
             lastErr = new KymaError(`${c.name} báo đã hết lượt gọi miễn phí trong ngày của model ${m}. Chọn model khác trong Cài đặt, chờ sang ngày mai, hoặc dùng Kyma.`, 429);
             lastErr.daily = true;
             dailyHit.add(m);
+            markTrouble(c, m, 'daily');
             break;
           }
           continue;
@@ -175,7 +181,7 @@ async function kymaChatOnce(s, messages, { model, max_tokens = 12000, json = fal
         await addUsage(cost); // tính phí trước: JSON hỏng vẫn đã tốn tiền
         const data = json ? C.parseJsonLoose(text) : null; // JSON hỏng → ném lỗi → thử lại
         let fallback = null; // đã phải dùng model dự phòng: báo lên chip / thanh nổi, không chỉ trong Cài đặt
-        if (m !== wanted) { noteFallback(wanted, m, lastErr || `${wanted} vừa không trả lời`); fallback = { wanted, used: m, daily: !!lastErr?.daily, slow: skipHung || !!lastErr?.slow }; }
+        if (m !== wanted) { noteFallback(wanted, m, lastErr || `${wanted} vừa không trả lời`); fallback = { wanted, used: m, why: skipWhy || errWhy(lastErr) }; }
         // Có nhà cung cấp không báo lỗi với tên model lạ mà lặng lẽ trả lời bằng model khác: vẫn ghi lại để báo
         else if (d.model && !sameModel(m, d.model)) noteFallback(m, d.model, `${c.name} không có model ${m} nên đã trả lời bằng ${d.model}`);
         return { text, cost, model: m, data, fallback };
@@ -185,7 +191,7 @@ async function kymaChatOnce(s, messages, { model, max_tokens = 12000, json = fal
         if (e?.name !== 'AbortError') { lastErr = e; continue; }
         lastErr = new KymaError(`${c.name} không trả lời sau ${Math.round((c.timeout || REQ_TIMEOUT) / 1000)} giây (model ${m}). Philomath sẽ thử lại.`, 0);
         lastErr.slow = true;
-        hungAt.set(m, Date.now());
+        markTrouble(c, m, 'slow');
         // Model treo: còn model dự phòng thì chuyển sang ngay, không chờ thêm mấy lượt nữa (mỗi lượt cả phút)
         if (m !== models[models.length - 1]) break;
       }
@@ -203,10 +209,18 @@ function sameModel(a, b) {
 }
 
 // Câu ngắn báo trên chip / thanh nổi khi lượt dịch phải dùng model dự phòng
+// Lý do model chính không dùng được, theo đúng lỗi thật
+function errWhy(e) {
+  if (e?.daily) return 'daily';
+  if (e?.slow) return 'slow';
+  if (e?.status === 429) return 'rate';
+  if (e?.status >= 500) return 'server';
+  return 'error';
+}
+const WHY_TEXT = { daily: 'hết lượt miễn phí hôm nay', slow: 'trả lời quá chậm', rate: 'đang bị giới hạn số lần gọi', server: 'đang lỗi tạm thời', error: 'báo lỗi' };
 function fallbackNote(fb) {
   if (!fb) return '';
-  if (fb.daily) return `${fb.wanted} hết lượt miễn phí hôm nay, đang dịch bằng ${fb.used}`;
-  return fb.slow ? `${fb.wanted} trả lời quá chậm, đang dịch bằng ${fb.used}` : `${fb.wanted} đang lỗi, đang dịch bằng ${fb.used}`;
+  return `${fb.wanted} ${WHY_TEXT[fb.why] || WHY_TEXT.error}, đang dịch bằng ${fb.used}`;
 }
 
 // Model người dùng chọn bị lỗi nên đã dùng model dự phòng: ghi lại để Cài đặt báo cho người dùng

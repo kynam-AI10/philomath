@@ -661,6 +661,11 @@ with sync_playwright() as pw:
         r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
         check("Gemini hết lượt trong ngày: sang ngay model dự phòng, vẫn trả lời", bool(r.get("ok")) and stats["auth"][n0:] == ["gem-key@gemini:daily-out", "gem-key@gemini:gemini-flash-lite-latest"] and time.time() - t0 < 8,
               f"{time.time() - t0:.1f} s | " + json.dumps(stats["auth"][n0:]))
+        # 0.3.3: đã biết model hết lượt trong ngày thì lần sau dùng thẳng model dự phòng (chip ghi một lý do thống nhất, không gọi thừa)
+        n0 = len(stats["auth"])
+        r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")
+        check("Model đã hết lượt trong ngày: lần sau dùng thẳng model dự phòng, không gọi lại model hết lượt", bool(r.get("ok")) and stats["auth"][n0:] == ["gem-key@gemini:gemini-flash-lite-latest"],
+              json.dumps(stats["auth"][n0:]))
         opts.evaluate("s => chrome.storage.local.set({settings: s})", {**gem, "geminiKey": "daily-key"})
         n0 = len(stats["auth"]); t0 = time.time()
         r = ext_call("async () => chrome.runtime.sendMessage({type: 'philo:ask', kind: 'page', url: 'https://example.com/article', question: 'Bài nói gì?', history: []})")

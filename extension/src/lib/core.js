@@ -369,6 +369,8 @@
   }
 
   const VI_ONLY = 'Chỉ viết tiếng Việt có dấu đầy đủ bằng chữ Latin; tuyệt đối không chèn chữ Trung, Nhật, Hàn.';
+  // Cụm hay bị dịch sai ở mọi vòng kiểm (QA 30/11: "Among other things" thành "Nói một cách dễ hiểu" / "Trên hết")
+  const PHRASES = 'Cụm cố định dịch đúng nghĩa: "among other things" = "cùng nhiều điều khác" / "ngoài những điều khác" (không phải "trên hết", "nói một cách dễ hiểu"); "above all" = "trên hết"; "in other words" = "nói cách khác".';
   const CJK = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
   const CJK_ALL = /[぀-ヿ㐀-鿿가-힯豈-﫿]+/g;
   const VI_MARK = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
@@ -412,6 +414,7 @@
       'Xưng hô cố định suốt video: người nói xưng "tôi"; gọi người đối diện là "anh" (hoặc "chị" nếu rõ là nữ), gọi khán giả là "bạn". Không dùng "em", không đổi cách xưng hô giữa các câu. "You" nói chung (không chỉ riêng ai, như "you will want…", "you have to…") dịch là "bạn" hoặc lược đi, không dùng "anh"; khi cùng chỉ một người thì trong một câu không trộn "anh" với "bạn".',
       'Lời nói tự nhiên có tiếng ngập ngừng, lặp từ, câu bỏ dở rồi nói lại (vd. "You will want… I think the answer is…", "And you… So, you said…", "I, I, I think") và cụm đệm (you know, I mean, like khi chỉ để đệm): chỉ lược những phần này khi bỏ đi vẫn giữ nguyên nghĩa. Luôn giữ phủ định, điều kiện, mức độ ("kind of expensive" = "hơi đắt") và nội dung người nói tự sửa ("I mean revenue, not profit" = "ý tôi là doanh thu, không phải lợi nhuận"). Mẩu bị phụ đề cắt giữa câu không phải câu bỏ dở: vẫn dịch đủ phần nghĩa của nó. Không thêm ý người nói không nói. Không dịch "you know" đệm thành "bạn biết đấy", không viết kiểu "Và anh... Vậy,". Không trả bản dịch rỗng.',
       'Viết hoa chữ đầu mẩu nào bắt đầu một câu mới, thêm dấu câu hợp lý. Bỏ các ký hiệu như ">>", "[Music]" và từ đệm vô nghĩa (um, uh, mhm, mmm).',
+      PHRASES,
       VI_ONLY,
       'Dịch từng câu theo id, không gộp, không bỏ câu, không thêm giải thích.',
       prev && prev.length ? `Vài câu ngay trước (để giữ mạch): ${JSON.stringify(prev)}.` : '',
@@ -450,7 +453,7 @@
 
   function pageMessages({ title, glossary, blocks }) {
     return [
-      { role: 'system', content: ['Dịch các đoạn văn của một bài viết tiếng Anh sang tiếng Việt tự nhiên, dễ hiểu cho người ít tiếng Anh, đúng ngữ cảnh chuyên ngành.', `Bài: ${title || ''}.`, glossaryForPrompt(glossary || []), 'Giữ nguyên tên riêng, mã, đường link. Dịch từng đoạn theo id, không gộp, không bỏ.', VI_ONLY, 'Trả về DUY NHẤT JSON mảng [{"id": số, "vi": "..."}].'].join(' ') },
+      { role: 'system', content: ['Dịch các đoạn văn của một bài viết tiếng Anh sang tiếng Việt tự nhiên, dễ hiểu cho người ít tiếng Anh, đúng ngữ cảnh chuyên ngành.', `Bài: ${title || ''}.`, glossaryForPrompt(glossary || []), 'Giữ nguyên tên riêng, mã, đường link. Dịch từng đoạn theo id, không gộp, không bỏ.', PHRASES, VI_ONLY, 'Trả về DUY NHẤT JSON mảng [{"id": số, "vi": "..."}].'].join(' ') },
       { role: 'user', content: JSON.stringify(blocks.map((b) => ({ id: b.id, src: b.src }))) },
     ];
   }
