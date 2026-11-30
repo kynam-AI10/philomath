@@ -3,6 +3,8 @@
    chèn bản Việt ngay sau đúng đoạn đó, không sửa nội dung gốc. */
 (() => {
   if (window.__philoPage) { window.__philoPage.toggle(); return; }
+  // Thanh / bản dịch của bản tiện ích cũ còn sót trên trang (vừa cập nhật tiện ích, chưa F5): dọn đi, không để thanh cũ đứng yên (QA 30/11)
+  document.querySelectorAll('.philo-bar, .philo-vi-block').forEach((el) => el.remove());
   const SKIP = 'nav, footer, aside, code, pre, script, style, noscript, button, select, textarea, form, svg, [aria-hidden="true"], [contenteditable="true"], .philo-vi-block, .philo-bar';
   const BLOCK_DISPLAY = /^(block|list-item|table-cell|table-caption|flex|grid|flow-root)$/;
   const dispCache = new WeakMap();
@@ -237,7 +239,8 @@
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (/^philo:page-(batch|error|wait|failed|note)$/.test(msg.type)) { lastMsgAt = Date.now(); slowNote = ''; }
     if (msg.type === 'philo:page-mode') { if (!visible) toggle(true); setViOnly(!document.documentElement.classList.contains('philo-vi-only')); } // phím tắt Alt+S
-    if (msg.type === 'philo:page-note') { fbNote = msg.note || ''; status(); }
+    // Chốt câu lý do đầu tiên cho cả lượt dịch và các lần 'Thử lại' (QA 30/11: một lượt bài dài đổi câu 3 lần)
+    if (msg.type === 'philo:page-note') { fbNote = fbNote || msg.note || ''; status(); }
     if (msg.type === 'philo:page-batch') { msg.items.forEach((it) => render(it.id, it.vi)); status(); chrome.runtime.sendMessage({ type: 'philo:page-update' }).catch(() => {}); }
     // Chỉ là báo đoạn hỏng của lượt vừa chạy: đếm theo mọi đoạn đang lỗi trên trang để thanh nổi khớp với trang
     if (msg.type === 'philo:page-error') { if (msg.failedOnly) status(); else stEl.textContent = 'lỗi: ' + msg.error; }

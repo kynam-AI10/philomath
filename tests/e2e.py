@@ -743,6 +743,15 @@ with sync_playwright() as pw:
 
     # ---------- 0.3.4: tiện ích vừa cập nhật, trang YouTube mở từ trước (QA 30/11: kẹt "đang lấy phụ đề…") ----------
     if page.evaluate("document.querySelector('.philo-btn').classList.contains('philo-on')"): page.click(".philo-btn"); page.wait_for_timeout(500)
+    # Thanh và bản dịch của bản tiện ích cũ còn sót trên trang: bản mới dọn đi, chỉ còn một thanh
+    old = ctx.new_page(); old.goto("https://example.com/oldtab")
+    old.evaluate("() => { const b = document.createElement('div'); b.className = 'philo-bar'; b.textContent = 'OLD BAR đang dịch 108/110 đoạn…'; document.body.appendChild(b); const v = document.createElement('div'); v.className = 'philo-vi-block'; v.textContent = 'OLD VI'; document.querySelector('p').after(v); }")
+    ext_call(PG_INJECT, ext_call("async () => (await chrome.tabs.query({url: 'https://example.com/oldtab'}))[0].id"))
+    try: old.wait_for_function("document.querySelectorAll('.philo-vi-block').length >= 12", timeout=30000)
+    except Exception: pass
+    nb = old.evaluate("document.querySelectorAll('.philo-bar').length"); txt = old.evaluate("document.body.innerText")
+    check("Bài viết còn thanh của bản cũ (vừa cập nhật): bản mới dọn thanh và bản dịch cũ, chỉ còn một thanh", nb == 1 and "OLD BAR" not in txt and "OLD VI" not in txt, f"{nb} thanh | " + old.inner_text(".philo-bar-st")[:60])
+    old.close()
     try:
         w = ctx.service_workers[-1]; w.evaluate("() => { setTimeout(() => chrome.runtime.reload(), 100); }")
     except Exception as e: print("  không nạp lại được tiện ích:", e)
