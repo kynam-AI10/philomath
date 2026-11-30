@@ -120,7 +120,15 @@
   }
 
   /* ---------- Bắt đầu / dừng ---------- */
+  // Tiện ích vừa được cập nhật / nạp lại: code cũ trên trang này mất liên lạc với tiện ích (QA 30/11: kẹt "đang lấy phụ đề…")
+  function orphaned() { try { return !chrome.runtime?.id; } catch (e) { return true; } }
   async function toggle() {
+    if (orphaned()) {
+      btn?.classList.remove('philo-on');
+      setChip('Philomath vừa được cập nhật: tải lại trang (F5) để dùng tiếp.', 9000);
+      toast('Philomath vừa được cập nhật. Tải lại trang (F5) để dùng tiếp.', 9000);
+      return;
+    }
     if (st && st.active) return stop();
     return start();
   }

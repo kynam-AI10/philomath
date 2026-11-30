@@ -633,6 +633,26 @@ with sync_playwright() as pw:
         st = fbp.inner_text(".philo-bar-st")
         check("Bài viết, model hết lượt: thanh nổi báo đang dịch bằng model dự phòng", "hết lượt miễn phí hôm nay" in st and "gemini-flash-lite-latest" in st, st[:120])
         fbp.close()
+        # 0.3.4 (QA 30/11, bài Paul Graham): thanh nổi báo chậm sớm, giữ dòng model dự phòng, chỉ một lý do suốt lượt dịch
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", {**gem, "geminiModel": "hang-model", "reqTimeoutMs": 9000})
+        hp = ctx.new_page(); hp.goto("https://example.com/hangpage")
+        hp_id = ext_call("async () => (await chrome.tabs.query({url: 'https://example.com/hangpage'}))[0].id")
+        ext_call("async (id) => chrome.scripting.executeScript({target: {tabId: id}, func: () => { window.__philoSlowMs = 3000; }})", hp_id)
+        ext_call(PG_INJECT, hp_id)
+        try: hp.wait_for_function("(document.querySelector('.philo-bar-st')?.textContent || '').includes('AI trả lời chậm')", timeout=9000); ok_slow = True
+        except Exception: ok_slow = False
+        check("Bài viết, AI không trả lời: thanh nổi báo 'AI trả lời chậm' sau vài giây (không đợi 60 giây)", ok_slow, hp.inner_text(".philo-bar-st")[:110])
+        notes = set()
+        for _ in range(80):
+            t = hp.inner_text(".philo-bar-st")
+            if "đang dịch bằng" in t: notes.add(t.split(" · ")[0])
+            if hp.evaluate("document.querySelectorAll('.philo-vi-block').length") >= 12 and "đang dịch" not in t.split(" · ")[-1]: break
+            time.sleep(0.25)
+        st_txt = hp.inner_text(".philo-bar-st")
+        check("Bài viết, model treo: chỉ một lý do trên thanh suốt lượt dịch, dòng dự phòng còn đến cuối", len(notes) == 1 and "trả lời quá chậm" in st_txt and "gemini-flash-lite-latest" in st_txt,
+              json.dumps(sorted(notes), ensure_ascii=False) + " | " + st_txt[:110])
+        hp.close()
+        opts.evaluate("s => chrome.storage.local.set({settings: s})", gem)
         # Chrome tắt service worker giữa lượt dịch bài viết: trang tự nhận ra và dịch tiếp phần còn lại
         opts.evaluate("s => chrome.storage.local.set({settings: s})", gem)
         slow = ctx.new_page(); slow.goto("https://example.com/slow")
@@ -720,6 +740,16 @@ with sync_playwright() as pw:
     bad = gd.evaluate("[...document.images].filter((i) => !i.complete || !i.naturalWidth).map((i) => i.src)")
     nrow = gd.locator("#keytable tr").count()
     check("Trang Hướng dẫn: đủ ảnh, bảng phím đọc đúng phím đang đặt", not bad and nrow == 8 and "Alt+W" in gd.inner_text("#keytable"), f"ảnh hỏng {bad}, {nrow - 1} lệnh")
+
+    # ---------- 0.3.4: tiện ích vừa cập nhật, trang YouTube mở từ trước (QA 30/11: kẹt "đang lấy phụ đề…") ----------
+    if page.evaluate("document.querySelector('.philo-btn').classList.contains('philo-on')"): page.click(".philo-btn"); page.wait_for_timeout(500)
+    try:
+        w = ctx.service_workers[-1]; w.evaluate("() => { setTimeout(() => chrome.runtime.reload(), 100); }")
+    except Exception as e: print("  không nạp lại được tiện ích:", e)
+    page.wait_for_timeout(2500)
+    page.click(".philo-btn"); page.wait_for_timeout(800)
+    chip = page.evaluate("[...document.querySelectorAll('.philo-chip')].map((c) => c.style.display !== 'none' ? c.textContent : '').join(' | ')")
+    check("Tiện ích vừa cập nhật: bấm VI trên trang mở từ trước thì báo tải lại trang (không kẹt 'đang lấy phụ đề')", "tải lại trang (F5)" in chip and "đang lấy phụ đề" not in chip, chip[:110])
     ctx.close()
 
 srv.shutdown()

@@ -73,9 +73,15 @@ const GEMINI_TIMEOUT = 90000;
 // Model vừa treo (5 phút) hoặc hết lượt miễn phí trong ngày (1 giờ): các lô sau dùng thẳng model dự phòng, chip ghi một lý do
 // thống nhất thay vì lô báo "hết lượt", lô báo "đang lỗi" (QA 30/11)
 const trouble = new Map(); // key|model → { until, why: 'slow' | 'daily' }
-const SKIP_MS = { slow: 5 * 60000, daily: 60 * 60000 };
+const SKIP_MS = { slow: 5 * 60000, daily: 60 * 60000, rate: 60000, server: 2 * 60000, bad: 2 * 60000, error: 2 * 60000 };
 const troubleKey = (c, m) => `${c.provider}|${String(c.key).slice(-8)}|${m}`;
-function markTrouble(c, m, why) { trouble.set(troubleKey(c, m), { until: Date.now() + SKIP_MS[why], why }); }
+// Lý do đầu tiên được giữ suốt thời gian bỏ qua (các lô chạy song song có thể gặp lỗi khác nhau): chip không đổi câu giữa chừng.
+// Riêng "hết lượt trong ngày" thì thay lý do khác, vì đó là lý do chắc chắn và kéo dài nhất.
+function markTrouble(c, m, why) {
+  const k = troubleKey(c, m), t = trouble.get(k), until = Date.now() + (SKIP_MS[why] || SKIP_MS.error);
+  if (t && Date.now() < t.until && !(why === 'daily' && t.why !== 'daily')) { t.until = Math.max(t.until, until); return; }
+  trouble.set(k, { until, why });
+}
 function troubleOf(c, m) { const t = trouble.get(troubleKey(c, m)); return t && Date.now() < t.until ? t.why : ''; }
 
 // Chrome tắt service worker khi 30 giây không có sự kiện / lệnh API nào (kể cả lúc đang chờ AI trả lời hay đang chờ thử lại).
@@ -181,7 +187,7 @@ async function kymaChatOnce(s, messages, { model, max_tokens = 12000, json = fal
         await addUsage(cost); // tính phí trước: JSON hỏng vẫn đã tốn tiền
         const data = json ? C.parseJsonLoose(text) : null; // JSON hỏng → ném lỗi → thử lại
         let fallback = null; // đã phải dùng model dự phòng: báo lên chip / thanh nổi, không chỉ trong Cài đặt
-        if (m !== wanted) { noteFallback(wanted, m, lastErr || `${wanted} vừa không trả lời`); fallback = { wanted, used: m, why: skipWhy || errWhy(lastErr) }; }
+        if (m !== wanted) { noteFallback(wanted, m, lastErr || `${wanted} vừa không trả lời`); if (!skipWhy) markTrouble(c, wanted, errWhy(lastErr)); fallback = { wanted, used: m, why: troubleOf(c, wanted) || skipWhy || errWhy(lastErr) }; }
         // Có nhà cung cấp không báo lỗi với tên model lạ mà lặng lẽ trả lời bằng model khác: vẫn ghi lại để báo
         else if (d.model && !sameModel(m, d.model)) noteFallback(m, d.model, `${c.name} không có model ${m} nên đã trả lời bằng ${d.model}`);
         return { text, cost, model: m, data, fallback };
@@ -215,9 +221,11 @@ function errWhy(e) {
   if (e?.slow) return 'slow';
   if (e?.status === 429) return 'rate';
   if (e?.status >= 500) return 'server';
+  // Trả về rỗng / JSON hỏng / dòng chảy bị cắt: model có trả lời nhưng không dùng được
+  if (!(e instanceof KymaError) || !e.status) return 'bad';
   return 'error';
 }
-const WHY_TEXT = { daily: 'hết lượt miễn phí hôm nay', slow: 'trả lời quá chậm', rate: 'đang bị giới hạn số lần gọi', server: 'đang lỗi tạm thời', error: 'báo lỗi' };
+const WHY_TEXT = { daily: 'hết lượt miễn phí hôm nay', slow: 'trả lời quá chậm', rate: 'đang bị giới hạn số lần gọi', server: 'đang lỗi tạm thời', bad: 'trả lời không dùng được', error: 'báo lỗi' };
 function fallbackNote(fb) {
   if (!fb) return '';
   return `${fb.wanted} ${WHY_TEXT[fb.why] || WHY_TEXT.error}, đang dịch bằng ${fb.used}`;

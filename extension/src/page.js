@@ -102,6 +102,7 @@
     hideBtn.querySelector('.l').textContent = visible ? 'Ẩn bản dịch' : 'Hiện bản dịch';
   }
   let fbNote = ''; // model đang chọn hết lượt / lỗi: ghi đang dịch bằng model dự phòng nào
+  let slowNote = ''; // hơn 20 giây không có đoạn dịch mới mà lượt dịch vẫn chạy: AI đang trả lời chậm
   function status() {
     const d = Object.keys(vi).length;
     const f = failed.size;
@@ -109,7 +110,7 @@
     stEl.textContent = (fbNote && blocks.length ? fbNote + ' · ' : '') + (!blocks.length ? 'không tìm thấy đoạn văn tiếng Anh nào'
       : d >= blocks.length ? `đã dịch ${d} đoạn`
       : d + f >= blocks.length ? `đã dịch ${d}/${blocks.length} đoạn · ${f} đoạn chưa dịch được`
-      : `đang dịch ${d}/${blocks.length} đoạn…${f ? ` · ${f} đoạn lỗi` : ''}`);
+      : `đang dịch ${d}/${blocks.length} đoạn…${f ? ` · ${f} đoạn lỗi` : ''}${slowNote ? ' · ' + slowNote : ''}`);
   }
 
   /* ---------- Chèn bản dịch ---------- */
@@ -211,15 +212,19 @@
   // Sau phần đang nhìn, dịch nốt cả bài ở nền (để hỏi đáp có đủ nội dung)
   setTimeout(() => enqueue(blocks.map((b) => b.id)), 2500);
 
-  // Canh chừng: Chrome có thể tắt service worker giữa chừng (lượt dịch mất, không ai báo). Hơn 60 giây không nghe gì
-  // mà còn đoạn đang chờ thì hỏi; không còn lượt nào chạy thì gửi lại phần còn thiếu (dịch tiếp từ bản đã lưu).
+  // Canh chừng: hơn 20 giây không nghe gì mà lượt dịch vẫn chạy thì báo AI chậm (giữ dòng model dự phòng, QA 30/11).
+  // Chrome có thể tắt service worker giữa chừng (lượt dịch mất, không ai báo): hơn 60 giây không nghe gì mà
+  // không còn lượt nào chạy thì gửi lại phần còn thiếu (dịch tiếp từ bản đã lưu).
   let lastMsgAt = Date.now(), resumes = 0, lastDone = 0;
+  const slowAfter = window.__philoSlowMs || 20000; // bản kiểm đặt ngắn hơn
   setInterval(async () => {
     if (!document.body.contains(bar)) return;
     const pending = [...sent].filter((id) => !vi[id] && !failed.has(id));
-    if (!pending.length || queue.length || Date.now() - lastMsgAt < 60000) return;
+    const quiet = Date.now() - lastMsgAt;
+    if (!pending.length || queue.length || quiet < slowAfter) return;
     const r = await chrome.runtime.sendMessage({ type: 'philo:page-running', url: location.href }).catch(() => null);
-    if (r?.running) { stEl.textContent = `đang dịch ${Object.keys(vi).length}/${blocks.length} đoạn… · AI trả lời chậm, Philomath vẫn đang chờ`; return; }
+    if (r?.running) { if (!slowNote) { slowNote = 'AI trả lời chậm, Philomath vẫn đang chờ'; status(); } return; }
+    if (quiet < 60000) return;
     lastMsgAt = Date.now();
     const d = Object.keys(vi).length;
     if (d > lastDone) { resumes = 0; lastDone = d; }
@@ -227,10 +232,10 @@
     pending.forEach((id) => sent.delete(id));
     stEl.textContent = 'Lượt dịch bị Chrome ngắt giữa chừng, Philomath đang dịch tiếp phần còn lại…';
     enqueue(pending);
-  }, 20000);
+  }, 4000);
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-    if (/^philo:page-(batch|error|wait|failed|note)$/.test(msg.type)) lastMsgAt = Date.now();
+    if (/^philo:page-(batch|error|wait|failed|note)$/.test(msg.type)) { lastMsgAt = Date.now(); slowNote = ''; }
     if (msg.type === 'philo:page-mode') { if (!visible) toggle(true); setViOnly(!document.documentElement.classList.contains('philo-vi-only')); } // phím tắt Alt+S
     if (msg.type === 'philo:page-note') { fbNote = msg.note || ''; status(); }
     if (msg.type === 'philo:page-batch') { msg.items.forEach((it) => render(it.id, it.vi)); status(); chrome.runtime.sendMessage({ type: 'philo:page-update' }).catch(() => {}); }
